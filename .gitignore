@@ -1,0 +1,19 @@
+# Private Keys & Tokens (NEVER upload to GitHub)
+.env
+credentials*.json
+client_secret*.json
+token*.json
+key.json
+googleads.yaml
+*.pem
+*.key
+
+# Local Captured Screenshots & Logs
+Enterprise_PoE_Suite/
+CPD_Live_Proofs/
+Tracker_PoE_Proofs/
+pod_captures_*/
+saved_campaigns_history.json
+clockin_log.txt
+last_run.txt
+__pycache__/
