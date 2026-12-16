@@ -2,7 +2,7 @@ name: AdProof Studio — Daily Monitor & Capture
 
 on:
   schedule:
-    # 06:00 UTC = 11:30 AM IST (Daily)
+    # 06:00 UTC = 12:30 PM IST (Daily)
     - cron: '0 6 * * *'
   workflow_dispatch:
 
