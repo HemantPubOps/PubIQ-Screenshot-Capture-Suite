@@ -12,11 +12,31 @@ Every day the system refreshes article URLs, generates fresh GAM preview URLs in
 
 | Stage | Time (IST) | Runs on | What it does |
 |---|---|---|---|
-| **1. Refresh article URLs** | 6:30 AM | Google Apps Script trigger (`getFirstArticleUrls`) | Updates `Site_URLS` tab (Column C article URL + Column E timestamp) |
-| **2. Generate GAM preview URLs** | 11:30 AM | GitHub Actions → `update_sheet_preview_urls.py` | Reads `Site_URLS` (Col A + C), calls GAM `LineItemCreativeAssociationService.getPreviewUrl`, writes preview URLs into `Campaign Details` **Column G** |
-| **3. Capture proof screenshots** | 11:30 AM (same run, right after stage 2) | GitHub Actions → `headless_runner.py` | Reads `Campaign Details` Column G, takes framed screenshots, uploads PNGs + PDF to Google Drive |
+| **1. Refresh article URLs** | 6:00–7:00 AM (usually ~6:30) | Google Apps Script trigger (`getFirstArticleUrls`) | Updates `Site_URLS` tab (Column C article URL + Column E timestamp) |
+| **Setup** | 11:30–11:31 AM | GitHub Actions | Installs Python dependencies + Playwright Chromium (~1 min) |
+| **2. Generate GAM preview URLs** | ~11:31 AM | GitHub Actions → `update_sheet_preview_urls.py` | Reads `Site_URLS` (Col A + C), calls GAM `LineItemCreativeAssociationService.getPreviewUrl`, writes preview URLs into `Campaign Details` **Column G** |
+| **3. Capture proof screenshots** | ~11:32 AM | GitHub Actions → `headless_runner.py` | Reads `Campaign Details` Column G, takes framed screenshots, uploads PNGs + PDF to Google Drive |
+| **Finish** | ~11:44–11:46 AM | GitHub Actions | Run completes and temporary credentials are deleted |
 
 > Stage 2 and Stage 3 run back-to-back in the same GitHub Actions workflow, so preview URLs are always fresh before screenshots are taken.
+
+### ⏱️ Verified timings (from actual runs)
+
+| Item | Observed time |
+|---|---|
+| GAM preview URL generation (35 rows) | **~22 seconds** |
+| Screenshot capture (35 URLs) | **~11–12.5 minutes** |
+| Full workflow (setup + stage 2 + stage 3) | **~13–15 minutes** |
+| GitHub Actions schedule delay | Sometimes **5–15 minutes** on free runners |
+
+The workflow is scheduled with:
+
+```yaml
+schedule:
+  - cron: '0 6 * * *'   # 06:00 UTC = 11:30 AM IST
+```
+
+GitHub Actions always uses **UTC**, so `06:00 UTC` is **11:30 AM IST**.
 
 ---
 
@@ -96,7 +116,8 @@ In the Apps Script project containing `getFirstArticleUrls()`:
 4. Time: **6:00 AM – 7:00 AM** (project timezone should be `Asia/Kolkata`)
 5. Save.
 
-This keeps the `Site_URLS` tab updated every morning automatically.
+This keeps the `Site_URLS` tab updated every morning automatically.  
+After saving, the **Triggers** page should show the next run time (for example `Tomorrow 6:xx AM`).
 
 ---
 
@@ -143,7 +164,12 @@ During the run, the workflow creates temporary credential files and deletes them
 
 Go to **Actions → AdProof Studio — Daily Monitor & Capture → Run workflow → branch: main**.
 
-The run usually takes around **10 minutes** for ~35 URLs.
+The run usually takes around **13–15 minutes** for ~35 URLs:
+- Setup + Playwright install: ~1 minute
+- GAM preview URLs: ~22 seconds
+- Screenshot capture + Drive upload: ~11–12.5 minutes
+
+> Scheduled runs may start **5–15 minutes late** depending on GitHub Actions queue. If the run has not started by ~11:45 AM IST, check the **Actions** tab once.
 
 ---
 
@@ -214,4 +240,4 @@ PubIQ-Screenshot-Capture-Suite/
 
 ## ✅ Quick summary
 
-> **Apps Script (6:30 AM) refreshes `Site_URLS` → GitHub Actions runs `update_sheet_preview_urls.py` (writes GAM preview URLs to `Campaign Details` Column G) → `headless_runner.py` opens preview URLs, captures framed screenshots as `ExpressoID_SITE_CREATIVESIZE.png`, and uploads PNGs + PDF to Google Drive.**
+> **Apps Script (6:00–7:00 AM IST) refreshes `Site_URLS` → GitHub Actions starts at 11:30 AM IST and runs `update_sheet_preview_urls.py` (writes GAM preview URLs to `Campaign Details` Column G) → `headless_runner.py` opens preview URLs, captures framed screenshots as `ExpressoID_SITE_CREATIVESIZE.png`, and uploads PNGs + PDF to Google Drive (~11:45 AM IST finish).**
