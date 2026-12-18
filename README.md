@@ -1,87 +1,178 @@
-# 🛡️ PubIQ Screenshot Capture Suite (Enterprise Ad Verification & PoE)
+# 📸 PubIQ Screenshot Capture Suite
 
-An automated Proof-of-Execution (PoE) and live ad verification suite designed for AdOps teams. It integrates **Google Ad Manager (GAM) API**, **Google Sheets**, **Playwright**, **Prefect**, and **Google Drive** to automatically generate preview URLs, capture authentic browser-framed ad screenshots, organize daily client decks, and log creative file names back to Google Sheets.
+A simple automation tool for **AdOps proof screenshots**.
+
+Every day it reads the Google Sheet, opens each ad preview URL in a real (headless) Chrome browser, finds the live ad, takes a screenshot, adds a Chrome browser frame + Windows taskbar, and uploads the final PNG to Google Drive.
 
 ---
 
-## 🚀 Key Features
+## 🧠 How it works (easy 6 steps)
 
-- **Automated GAM Preview URL Generation:** Reads Line Item IDs, Creative IDs, and fresh publisher article links from Google Sheets (`Site_URLS` & `Campaign Details`) to generate live GAM preview URLs in **Column G**.
-- **Headless Indian-Geo Capture Engine:** Uses Playwright Chromium with smart scroll-scanning, interstitial bypass, and iframe load verification to capture live ads (`MREC`, `Leaderboard`, `Skin`, `Cube`, `Interstitial`).
-- **Authentic Browser & Taskbar Framing:** Wraps captured screenshots in a realistic Chrome Incognito window with live Windows taskbar timestamp framing.
-- **Standardized Creative Naming:** Automatically saves and uploads files using the exact convention:
-  ```text
-  SITE_ADTYPE_EXPRESSOID_DATE.png
-  # Example: TOI_300x250_123456_17-Dec-2026.png
+1. **Trigger** — GitHub Actions runs automatically every day at **11:30 AM IST** (`06:00 UTC`), or you can click **Run workflow** manually.
+2. **Read Google Sheet** — Loads the `Campaign Details` tab and gets all preview URLs with their details.
+3. **Open preview URL** — Opens each link in headless Chromium, closes popups, scrolls the page so the ad loads.
+4. **Find the ad** — Looks for the target ad slot based on Creative Size (for example `300x250` → MREC, `728x90` → Leaderboard).
+5. **Take screenshot** — Captures the page, then adds:
+   - Light Chrome browser frame (tabs + address bar with clean URL)
+   - Windows 11 taskbar
+   - Final image size: **1366 × 768**
+6. **Save + Upload** — Saves the PNG with the proper filename and uploads it to Google Drive. A PDF report of all proofs is also created and uploaded.
 
- 1 Two-Way Google Sheet Sync: Writes the verified creative file name back into Column I of the Campaign Details sheet upon successful upload.
+At the end, the log shows something like:
 
-2. Auto-Organized Google Drive Vault & PDF Deck: Archives all daily PNG proofs and a compiled landscape PDF Proof-of-Execution deck inside:
+```text
+✅ Done! Verified Proofs: 35 / 35
+```
 
-   Plaintext
-AdSanity_PoE_Reports / <Category Folder> / <DD-MMM-YYYY> /
+If no proofs are captured, the run fails so the team knows immediately.
 
-Three Dedicated Workflows (Streamlit UI + Headless Orchestration):
+---
 
-i. Govt / DAVP Campaigns
+## 📄 Screenshot file naming
 
-2. CPD Campaigns (Sponsorship)
+Files are saved and uploaded as:
 
-3. Standard & Bulk Campaigns
+```text
+ExpressoID_SITE_CREATIVESIZE.png
+```
 
-   ⏱️ Daily Automation Pipeline (IST)Time (IST)Trigger / EngineAction Performed08:00 – 09:00 AMGoogle Apps ScriptFetches latest live article URLs into the Site_URLS sheet tab.09:30 AMPrefect (daily-0930am-ist-col-g)Calls GAM LineItemCreativeAssociationService and populates Column G (Google Preview URL) in Campaign Details.11:30 AMPrefect (daily-1130am-ist-capture) & GitHub Actions BackupCaptures verified ad screenshots, uploads PNGs + PDF deck to Google Drive, and writes creative names to Column I.
+Example:
 
-   PubIQ-Screenshot-Capture-Suite/
-├── .github/workflows/
-│   └── daily_adproof_monitor.yml   # Scheduled GitHub Actions workflow (06:00 UTC / 11:30 AM IST)
-├── ad_proof_enterprise.py          # Core capture engine, GAM API helpers, Drive sync & Streamlit UI
-├── prefect_flow.py                 # Local Prefect 3 orchestration (09:30 AM URL updater + 11:30 AM capture)
-├── headless_runner.py              # CLI runner for CI/CD headless execution
-├── requirements.txt                # Python dependencies
-└── README.md                       # Project documentation
+```text
+319669_TOI_300x250.png
+319467_TOI_728x90.png
+```
 
-📊 Google Sheet Schema (Campaign Details)ColumnHeaderDescriptionManaged ByBSitePublisher short code (TOI, ET, NBT, etc.)AdOps TeamCLine Item IDGAM Line Item IDAdOps TeamDCreative IDGAM Creative IDAdOps TeamESizeAd unit / creative size (300x250, 728x90, etc.)AdOps TeamGGoogle Preview URLAuto-generated GAM preview linkAutomation (09:30 AM)HExpresso IDCampaign / Expresso tracking IDAdOps TeamICreative File NameSaved proof filename (SITE_ADTYPE_EXPRESSOID_DATE)Automation (11:30 AM)
+Mapping from the Google Sheet:
 
-🛠️ Local Setup & Installation
-1. Clone & Install Dependencies
-Bash
-git clone [https://github.com/HemantPubOps/PubIQ-Screenshot-Capture-Suite.git](https://github.com/HemantPubOps/PubIQ-Screenshot-Capture-Suite.git)
-cd PubIQ-Screenshot-Capture-Suite
+| Sheet value | Comes from |
+|---|---|
+| Expresso ID | Column H |
+| Site (TOI / ET / NBT etc.) | Column B |
+| Creative Size (300x250 / 728x90 etc.) | Column E |
+
+- If Expresso ID or Creative Size is missing, the tool falls back to `SITE_DATE_ADTYPE.png`.
+- If a file with the same name already exists, `_2`, `_3`, ... is added.
+
+---
+
+## 📊 Google Sheet format (`Campaign Details`)
+
+| Column | Header | Used for |
+|---|---|---|
+| A | Order | Campaign name / ad slot detection |
+| B | Site | Filename (`TOI`, `ET`, `NBT` etc.) |
+| C | Line Item ID | Reference |
+| D | Creative ID | Reference |
+| E | Creative Size | Filename + target ad slot (`300x250`, `728x90` etc.) |
+| F | End Date | Reference |
+| G | Google Preview URL | Page to open for screenshot |
+| H | Expresso ID | Filename |
+
+Only rows that have a valid `http...` URL in **Column G** are captured.
+
+---
+
+## 📁 Where are the outputs saved?
+
+Locally (during the run):
+
+```text
+Enterprise_PoE_Suite/<category_folder>/<DD-MMM-YYYY>/
+```
+
+(For example: `Enterprise_PoE_Suite/Govt _ DAVP Campaigns/18-Dec-2026/`)
+
+Inside Google Drive:
+
+```text
+AdSanity_PoE_Reports / Govt / DAVP Campaigns / <DD-MMM-YYYY> /
+```
+
+Each run uploads:
+
+- ✅ All final PNG screenshots
+- 📄 One PDF report containing all proofs
+
+---
+
+## ⚙️ GitHub Actions setup (already configured)
+
+Workflow file: `.github/workflows/daily_adproof_monitor.yml`
+
+Add these **Repository Secrets** in GitHub (`Settings → Secrets and variables → Actions`):
+
+| Secret | Required? | What it is |
+|---|---|---|
+| `GOOGLE_CREDENTIALS_JSON` | ✅ Yes | Google credentials JSON (service account or OAuth client) |
+| `GOOGLE_TOKEN_JSON` | Required for OAuth | OAuth token JSON (`token.json`) |
+| `DRIVE_ROOT_FOLDER_ID` | ✅ Yes | Google Drive root folder ID where proofs are uploaded |
+
+During the run, the workflow creates temporary credential files and deletes them automatically at the end.
+
+### Run manually
+
+Go to **Actions → AdProof Studio — Daily Monitor & Capture → Run workflow → branch: main**.
+
+The run usually takes around **10 minutes** for ~35 URLs.
+
+---
+
+## 💻 Run locally (optional)
+
+### 1. Install dependencies
+
+```bash
 pip install -r requirements.txt
-playwright install chromium
+python -m playwright install chromium
+```
 
-2. Configure Credentials (Keep Private — Never Commit)
-Place the following credential files in the project root directory (already ignored via .gitignore):
+### 2. Add credentials (never commit these files)
 
-googleads.yaml — Google Ad Manager API credentials (network_code, path_to_private_key_file).
+Put these files in the project folder (already ignored by `.gitignore`):
 
-key.json / credentials1.json — Google Service Account / OAuth credentials with Editor access to the target Google Sheet and Google Drive root folder.
+- `credentials1.json` — Google service account or OAuth client credentials
+- `token.json` — OAuth token (only needed for OAuth credentials)
+- `googleads.yaml` — only needed for GAM API features
 
-▶️ Running the Suite
-Start Automated Daily Scheduler (Prefect Local Worker)
-Keep this running on your local machine for Indian-geo ad capture:
+### 3. Run the same capture as GitHub Actions
 
-Bash
-python prefect_flow.py
-Run Immediate Local Verification (One-Liners)
-Update Column G (GAM Preview URLs) Now:
+```bash
+python headless_runner.py
+```
 
-Bash
-python -c "from prefect_flow import update_col_g_flow; update_col_g_flow()"
-Capture Screenshots, Upload to Drive & Update Column I Now:
+### 4. Run the interactive Streamlit UI
 
-Bash
-python -c "from prefect_flow import adproof_daily_flow; adproof_daily_flow()"
-Launch Interactive Web Studio (Streamlit UI)
-Bash
+```bash
 streamlit run ad_proof_enterprise.py
-🔒 Security Note
-All API keys, OAuth tokens (token.json), service account JSON files (credentials1.json, key.json), and googleads.yaml are excluded from version control via .gitignore.
+```
 
+Then open `http://localhost:8501`.
 
 ---
 
-### GitHub Par Kaise Add Karein:
-1. Screenshot mein neeche dikh rahe green/blue **"Add a README"** button par click karein[cite: 6].
-2. Upar diya poora Markdown text paste karein.
-3. Top-right mein **"Commit changes..."** button par click karke save kar dein!
+## 🗂️ Project files
+
+```text
+PubIQ-Screenshot-Capture-Suite/
+├── .github/workflows/
+│   └── daily_adproof_monitor.yml   # Daily schedule + manual run (GitHub Actions)
+├── ad_proof_enterprise.py          # Main engine: Sheet, capture, frame, Drive upload + Streamlit UI
+├── headless_runner.py              # Driver used by GitHub Actions
+├── requirements.txt                # Python dependencies
+└── README.md                       # This file
+```
+
+---
+
+## 🔒 Security notes
+
+- Never commit `credentials1.json`, `token.json`, `googleads.yaml`, or any API keys.
+- All secrets are stored in GitHub Actions Secrets.
+- The workflow deletes temporary credential files after every run, even if it fails.
+
+---
+
+## ✅ Quick summary
+
+> **Google Sheet list → headless Chrome opens preview URL → finds ad → screenshot with browser frame + taskbar → saves as `ExpressoID_SITE_CREATIVESIZE.png` → uploads to Google Drive + PDF report.**
