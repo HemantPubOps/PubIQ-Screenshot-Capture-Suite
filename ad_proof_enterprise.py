@@ -1,4 +1,4 @@
-﻿from datetime import datetime
+﻿from datetime import datetime, timedelta, timezone
 import hashlib
 import io
 import json
@@ -1142,7 +1142,7 @@ def send_failure_alert(webhook_url, message):
     pass
 
 
-# ================= 3. CHROME INCOGNITO + WINDOWS TASKBAR FRAME COMPOSITOR =================
+# ================= 3. CHROME + WINDOWS 11 TASKBAR FRAME COMPOSITOR =================
 def _load_ui_font(size, bold=False):
   candidates = (
       [
@@ -1163,88 +1163,392 @@ def _load_ui_font(size, bold=False):
     if os.path.exists(path):
       try:
         return ImageFont.truetype(path, size)
-      except:
+      except Exception:
         pass
   return ImageFont.load_default()
+
+
+def _fit_frame_text(draw, text, font, max_width):
+  raw_txt = str(text or "")
+  if max_width <= 0:
+    return ""
+  try:
+    if draw.textlength(raw_txt, font=font) <= max_width:
+      return raw_txt
+  except Exception:
+    return raw_txt
+  ell = "..."
+  lo, hi = 0, len(raw_txt)
+  while lo < hi:
+    mid = (lo + hi + 1) // 2
+    cand = raw_txt[:mid].rstrip() + ell
+    try:
+      w = draw.textlength(cand, font=font)
+    except Exception:
+      w = max_width + 1
+    if w <= max_width:
+      lo = mid
+    else:
+      hi = mid - 1
+  return raw_txt[:lo].rstrip() + ell
+
+
+def _draw_text_centered(draw, x, y, text, font, fill):
+  try:
+    bbox = draw.textbbox((0, 0), str(text), font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+    draw.text(
+        (x - tw / 2 - bbox[0], y - th / 2 - bbox[1]),
+        str(text),
+        fill=fill,
+        font=font,
+    )
+  except Exception:
+    draw.text((x, y), str(text), fill=fill, font=font)
+
+
+def _draw_text_right(draw, x_right, y, text, font, fill):
+  try:
+    tw = draw.textlength(str(text), font=font)
+  except Exception:
+    tw = 0
+  draw.text((x_right - tw, y), str(text), fill=fill, font=font)
+
+
+def _draw_badge(draw, x, y, size, bg, label):
+  draw.rounded_rectangle(
+      [(x, y), (x + size, y + size)],
+      radius=max(2, size // 5),
+      fill=bg,
+  )
+  f = _load_ui_font(max(7, int(size * 0.44)), bold=True)
+  _draw_text_centered(draw, x + size / 2, y + size / 2, str(label)[:3], f, "#FFFFFF")
+
+
+def _frame_site_identity(page_url, page_title):
+  u = str(page_url or "").lower()
+  t = str(page_title or "").lower()
+  if "timesofindia" in u or "times of india" in t:
+    return "#D9251D", "TOI"
+  if "economictimes" in u or "economic times" in t:
+    return "#C62828", "ET"
+  if "navbharattimes" in u:
+    return "#1565C0", "NBT"
+  if "maharashtratimes" in u:
+    return "#AD1457", "MT"
+  if "vijaykarnataka" in u:
+    return "#E65100", "VK"
+  if "samayam" in u:
+    return "#00796B", "SM"
+  if "eisamay" in u:
+    return "#6A1B9A", "ES"
+  if "iamgujarat" in u:
+    return "#EF6C00", "IG"
+  return "#1A73E8", "WEB"
+
+
+def _draw_chrome_light_frame(draw, w, page_url, page_title):
+  tab_h = 40
+  toolbar_y = 40
+  toolbar_h = 46
+  book_y = toolbar_y + toolbar_h
+  book_h = 26
+
+  f_tab = _load_ui_font(11, bold=False)
+  f_url = _load_ui_font(14, bold=False)
+  f_small = _load_ui_font(10, bold=False)
+
+  # ---- Tab strip (Chrome light theme) ----
+  draw.rectangle([(0, 0), (w, tab_h)], fill="#D9E2F0")
+
+  site_color, site_label = _frame_site_identity(page_url, page_title)
+  controls_w = 150
+  ask_w = 152
+  plus_w = 36
+  active_w = 210
+  tab_w = 108
+  avail = max(0, w - (controls_w + ask_w + plus_w + active_w + 26) - 8)
+  bg_tabs = [
+      ("Inbox", "#EA4335"),
+      ("Analytics", "#F9AB00"),
+      ("Ad Manager", "#4285F4"),
+      ("Sheets", "#0F9D58"),
+      ("Drive", "#4285F4"),
+      ("Reports", "#6A1B9A"),
+      ("Calendar", "#1A73E8"),
+      ("Chat", "#00897B"),
+  ]
+  n_bg = max(0, min(len(bg_tabs), avail // tab_w))
+  tx = 4
+  for i in range(n_bg):
+    label, color = bg_tabs[i]
+    draw.rounded_rectangle(
+        [(tx, 7), (tx + tab_w - 4, tab_h)], radius=7, fill="#C9D4E4"
+    )
+    _draw_badge(draw, tx + 8, 14, 15, color, label[:1].upper())
+    t_lbl = _fit_frame_text(draw, label, f_tab, tab_w - 48)
+    draw.text((tx + 28, 15), t_lbl, fill="#3C4043", font=f_tab)
+    draw.text((tx + tab_w - 20, 13), "x", fill="#5F6368", font=f_tab)
+    tx += tab_w
+
+  plus_x = tx + 8
+  draw.text((plus_x, 7), "+", fill="#3C4043", font=_load_ui_font(20, bold=False))
+  tx = plus_x + plus_w
+
+  active_x1 = tx
+  active_x2 = active_x1 + active_w
+  max_active_x2 = w - controls_w - ask_w - 18
+  if active_x2 > max_active_x2:
+    active_w = max(130, max_active_x2 - active_x1)
+    active_x2 = active_x1 + active_w
+  draw.rounded_rectangle(
+      [(active_x1, 5), (active_x2, tab_h + 2)], radius=9, fill="#F7F8FA"
+  )
+  draw.rectangle(
+      [(active_x1 + 2, tab_h - 1), (active_x2 - 2, tab_h + 1)], fill="#F7F8FA"
+  )
+  _draw_badge(draw, active_x1 + 10, 13, 16, site_color, site_label)
+  active_title = (page_title or site_label).strip() or site_label
+  active_title = _fit_frame_text(draw, active_title, f_tab, active_w - 56)
+  draw.text((active_x1 + 32, 15), active_title, fill="#202124", font=f_tab)
+  draw.text((active_x2 - 20, 13), "x", fill="#5F6368", font=f_tab)
+
+  ask_x2 = w - controls_w - 12
+  ask_x1 = ask_x2 - ask_w
+  draw.rounded_rectangle(
+      [(ask_x1, 8), (ask_x2, 32)],
+      radius=12,
+      fill="#E8F0FE",
+      outline="#C6DAFC",
+      width=1,
+  )
+  scx, scy = ask_x1 + 17, 20
+  draw.polygon(
+      [
+          (scx, scy - 6),
+          (scx + 2, scy - 2),
+          (scx + 6, scy),
+          (scx + 2, scy + 2),
+          (scx, scy + 6),
+          (scx - 2, scy + 2),
+          (scx - 6, scy),
+          (scx - 2, scy - 2),
+      ],
+      fill="#1A73E8",
+  )
+  draw.text(
+      (ask_x1 + 28, 13), "Ask Gemini", fill="#1A73E8", font=_load_ui_font(11, bold=True)
+  )
+
+  # Window controls (minimize, maximize, close)
+  draw.line([(w - 118, 20), (w - 104, 20)], fill="#3C4043", width=1)
+  draw.rectangle([(w - 76, 14), (w - 62, 26)], outline="#3C4043", width=1)
+  draw.line([(w - 34, 14), (w - 20, 26)], fill="#3C4043", width=1)
+  draw.line([(w - 34, 26), (w - 20, 14)], fill="#3C4043", width=1)
+
+  # ---- Toolbar / Omnibox row ----
+  y1, y2 = toolbar_y, toolbar_y + toolbar_h
+  draw.rectangle([(0, y1), (w, y2)], fill="#F7F8FA")
+  draw.line([(0, y2), (w, y2)], fill="#DADCE0", width=1)
+
+  # Back / Forward / Reload
+  draw.line([(32, 56), (22, 63)], fill="#5F6368", width=2)
+  draw.line([(22, 63), (32, 70)], fill="#5F6368", width=2)
+  draw.line([(52, 56), (62, 63)], fill="#BDC1C6", width=2)
+  draw.line([(62, 63), (52, 70)], fill="#BDC1C6", width=2)
+  draw.arc([(76, 56), (92, 72)], start=40, end=330, fill="#5F6368", width=2)
+  draw.polygon([(92, 55), (92, 63), (85, 59)], fill="#5F6368")
+
+  omni_x1, omni_y1 = 108, 46
+  omni_x2, omni_y2 = w - 218, 80
+  draw.rounded_rectangle(
+      [(omni_x1, omni_y1), (omni_x2, omni_y2)],
+      radius=17,
+      fill="#EEF2F7",
+      outline="#DCE2EA",
+      width=1,
+  )
+
+  # Site controls icon inside omnibox
+  icx = omni_x1 + 19
+  draw.line([(icx - 5, 58), (icx + 5, 58)], fill="#5F6368", width=1)
+  draw.line([(icx - 5, 68), (icx + 5, 68)], fill="#5F6368", width=1)
+  draw.ellipse([(icx - 1, 56), (icx + 3, 60)], fill="#F7F8FA", outline="#5F6368", width=1)
+  draw.ellipse([(icx - 3, 66), (icx + 1, 70)], fill="#F7F8FA", outline="#5F6368", width=1)
+
+  raw_u = str(page_url or "").strip()
+  disp_u = re.sub(r"^https?://", "", raw_u)
+  disp_u = re.sub(r"^www\.", "", disp_u)
+  url_max_w = max(80, omni_x2 - (omni_x1 + 42) - 38)
+  disp_u = _fit_frame_text(draw, disp_u, f_url, url_max_w)
+  draw.text((omni_x1 + 42, 54), disp_u, fill="#202124", font=f_url)
+
+  # Star (bookmark) inside right side of omnibox
+  draw.text(
+      (omni_x2 - 28, 50),
+      "\u2606",
+      fill="#5F6368",
+      font=_load_ui_font(17, bold=False),
+  )
+
+  # Right-side toolbar icons
+  ext_x = omni_x2 + 22
+  draw.rounded_rectangle(
+      [(ext_x - 6, 56), (ext_x + 6, 70)], radius=3, outline="#5F6368", width=1
+  )
+  dl_x = ext_x + 28
+  draw.line([(dl_x, 55), (dl_x, 66)], fill="#5F6368", width=2)
+  draw.line([(dl_x - 4, 62), (dl_x, 66)], fill="#5F6368", width=2)
+  draw.line([(dl_x + 4, 62), (dl_x, 66)], fill="#5F6368", width=2)
+  draw.line([(dl_x - 7, 70), (dl_x + 7, 70)], fill="#5F6368", width=1)
+
+  prof_cx, prof_cy = w - 92, 63
+  draw.ellipse([(prof_cx - 13, prof_cy - 13), (prof_cx + 13, prof_cy + 13)], fill="#1A73E8")
+  _draw_text_centered(draw, prof_cx, prof_cy, "H", _load_ui_font(12, bold=True), "#FFFFFF")
+  draw.rounded_rectangle(
+      [(w - 72, 52), (w - 34, 74)], radius=11, fill="#E8F0FE", outline="#C6DAFC", width=1
+  )
+  _draw_text_centered(draw, w - 53, 63, "Work", f_small, "#1A73E8")
+  for dy in (56, 63, 70):
+    draw.ellipse([(w - 18, dy - 2), (w - 14, dy + 2)], fill="#5F6368")
+
+  # ---- Bookmarks bar (row of compact favicons like real Chrome) ----
+  draw.rectangle([(0, book_y), (w, book_y + book_h)], fill="#FFFFFF")
+  draw.line([(0, book_y + book_h - 1), (w, book_y + book_h - 1)], fill="#E0E3E7", width=1)
+  book_colors = [
+      "#EA4335", "#4285F4", "#F9AB00", "#0F9D58", "#6A1B9A",
+      "#00897B", "#D9251D", "#C62828", "#1565C0", "#EF6C00",
+  ]
+  book_labels = ["G", "D", "S", "A", "M", "T", "E", "N", "W", "X"]
+  bidx = 0
+  bx = 14
+  while bx < w - 32:
+    _draw_badge(
+        draw,
+        bx,
+        book_y + 6,
+        14,
+        book_colors[bidx % len(book_colors)],
+        book_labels[bidx % len(book_labels)],
+    )
+    bidx += 1
+    bx += 27
+  _draw_text_right(draw, w - 10, book_y + 4, "\u00bb", _load_ui_font(13, bold=True), "#5F6368")
+
+
+def _draw_windows_taskbar(draw, w, tb_y, bot_h):
+  f_tray = _load_ui_font(10, bold=False)
+  f_tray_b = _load_ui_font(10, bold=True)
+  f_time = _load_ui_font(12, bold=False)
+  f_badge = _load_ui_font(8, bold=True)
+
+  draw.rectangle([(0, tb_y), (w, tb_y + bot_h)], fill="#F1F4F8")
+  draw.line([(0, tb_y), (w, tb_y)], fill="#DDE2E8", width=1)
+  cy = tb_y + bot_h // 2
+
+  def draw_chrome_icon(cx, cy):
+    box = [(cx - 10, cy - 10), (cx + 10, cy + 10)]
+    draw.arc(box, start=205, end=335, fill="#EA4335", width=4)
+    draw.arc(box, start=335, end=360, fill="#FBBC04", width=4)
+    draw.arc(box, start=0, end=90, fill="#FBBC04", width=4)
+    draw.arc(box, start=90, end=205, fill="#34A853", width=4)
+    draw.ellipse([(cx - 5, cy - 5), (cx + 5, cy + 5)], fill="#4285F4", outline="#FFFFFF", width=2)
+
+  # Left-aligned Windows 11 taskbar icons (matching the reference desktop)
+  step = 54
+  cx = 38
+  # 1) Windows Start
+  for dx, dy, col in [(-9, -9, "#0078D4"), (1, -9, "#0078D4"), (-9, 1, "#28A8EA"), (1, 1, "#28A8EA")]:
+    draw.rectangle([(cx + dx, cy + dy), (cx + dx + 8, cy + dy + 8)], fill=col)
+  cx += step
+  # 2) Search
+  draw.ellipse([(cx - 9, cy - 9), (cx + 3, cy + 3)], outline="#3C4043", width=2)
+  draw.line([(cx + 2, cy + 2), (cx + 9, cy + 9)], fill="#3C4043", width=2)
+  cx += step
+  # 3) Task View
+  draw.rounded_rectangle([(cx - 9, cy - 8), (cx + 3, cy + 4)], radius=2, outline="#3C4043", width=1)
+  draw.rounded_rectangle([(cx - 3, cy - 2), (cx + 9, cy + 10)], radius=2, outline="#3C4043", width=1)
+  cx += step
+  # 4) Chrome (active app)
+  draw_chrome_icon(cx, cy)
+  draw.rounded_rectangle([(cx - 9, tb_y + bot_h - 5), (cx + 9, tb_y + bot_h - 2)], radius=1, fill="#0078D4")
+  cx += step
+  # 5) ChatGPT-style AI app
+  draw.ellipse([(cx - 12, cy - 12), (cx + 12, cy + 12)], fill="#10A37F")
+  _draw_text_centered(draw, cx, cy, "AI", f_badge, "#FFFFFF")
+  cx += step
+  # 6) Orange app
+  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=5, fill="#F97316")
+  _draw_text_centered(draw, cx, cy, "Y", f_tray_b, "#FFFFFF")
+  cx += step
+  # 7) Excel
+  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=4, fill="#107C41")
+  draw.line([(cx - 5, cy - 5), (cx + 5, cy + 5)], fill="#FFFFFF", width=2)
+  draw.line([(cx - 5, cy + 5), (cx + 5, cy - 5)], fill="#FFFFFF", width=2)
+  cx += step
+  # 8) VS Code
+  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=4, fill="#007ACC")
+  _draw_text_centered(draw, cx, cy, "</>", _load_ui_font(8, bold=True), "#FFFFFF")
+  cx += step
+  # 9) WhatsApp with unread badge
+  draw.ellipse([(cx - 12, cy - 12), (cx + 12, cy + 12)], fill="#25D366")
+  draw.ellipse([(cx - 6, cy - 6), (cx + 6, cy + 5)], outline="#FFFFFF", width=2)
+  draw.line([(cx - 4, cy + 4), (cx - 6, cy + 8)], fill="#FFFFFF", width=2)
+  draw.ellipse([(cx + 4, cy - 14), (cx + 17, cy - 1)], fill="#E53935")
+  _draw_text_centered(draw, cx + 10.5, cy - 7.5, "12", f_badge, "#FFFFFF")
+  cx += step
+  # 10) Edge
+  draw.ellipse([(cx - 11, cy - 11), (cx + 11, cy + 11)], fill="#0078D4")
+  draw.arc([(cx - 11, cy - 11), (cx + 11, cy + 11)], start=20, end=220, fill="#7ED957", width=4)
+  cx += step
+
+  # ---- System tray (right) ----
+  right = w - 12
+  ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
+  _draw_text_right(draw, right, tb_y + 8, ist_now.strftime("%H:%M"), f_time, "#1F2328")
+  _draw_text_right(draw, right, tb_y + 24, ist_now.strftime("%d-%m-%Y"), f_tray, "#1F2328")
+
+  bx = right - 112
+  draw.rounded_rectangle([(bx, cy - 6), (bx + 22, cy + 6)], radius=2, outline="#3C4043", width=1)
+  draw.rectangle([(bx + 2, cy - 4), (bx + 20, cy + 4)], fill="#3C4043")
+  draw.rectangle([(bx + 23, cy - 2), (bx + 25, cy + 2)], fill="#3C4043")
+  draw.text((bx + 31, cy - 6), "100%", fill="#1F2328", font=f_tray)
+
+  spx = bx - 30
+  draw.polygon(
+      [(spx - 8, cy - 3), (spx - 3, cy - 3), (spx + 3, cy - 8), (spx + 3, cy + 8), (spx - 3, cy + 3), (spx - 8, cy + 3)],
+      fill="#3C4043",
+  )
+  draw.line([(spx + 6, cy - 4), (spx + 8, cy)], fill="#3C4043", width=1)
+  draw.line([(spx + 8, cy), (spx + 6, cy + 4)], fill="#3C4043", width=1)
+
+  wx = spx - 26
+  for rr in (5, 9, 13):
+    draw.arc([(wx - rr, cy - 2 - rr), (wx + rr, cy - 2 + rr)], start=225, end=315, fill="#3C4043", width=1)
+  draw.ellipse([(wx - 2, cy + 2), (wx + 2, cy + 6)], fill="#3C4043")
+
+  lang_x = wx - 48
+  draw.text((lang_x, tb_y + 8), "ENG", fill="#1F2328", font=f_tray)
+  draw.text((lang_x, tb_y + 24), "IN", fill="#1F2328", font=f_tray)
+
+  chx = lang_x - 18
+  draw.line([(chx - 4, cy + 2), (chx, cy - 2)], fill="#3C4043", width=1)
+  draw.line([(chx, cy - 2), (chx + 4, cy + 2)], fill="#3C4043", width=1)
 
 
 def apply_chrome_incognito_and_taskbar(image_path, page_url, page_title):
   web_img = Image.open(image_path).convert("RGB")
   w, h = web_img.size
 
-  top_h = 78
-  bot_h = 46
+  top_h = 112
+  bot_h = 48
 
-  canvas = Image.new("RGB", (w, top_h + h + bot_h), "#1F2024")
+  canvas = Image.new("RGB", (w, top_h + h + bot_h), "#F7F8FA")
   canvas.paste(web_img, (0, top_h))
   draw = ImageDraw.Draw(canvas)
 
-  f_tab = _load_ui_font(12, bold=False)
-  f_url = _load_ui_font(14, bold=False)
-  f_badge = _load_ui_font(12, bold=True)
-  f_clock = _load_ui_font(12, bold=False)
-
-  draw.rectangle([(0, 0), (w, 36)], fill="#18191C")
-  draw.rounded_rectangle([(8, 6), (255, 36)], radius=8, fill="#292B2F")
-  draw.rounded_rectangle([(18, 14), (32, 28)], radius=3, fill="#D9251D")
-  draw.text((20, 14), "ET", fill="#FFFFFF", font=_load_ui_font(9, bold=True))
-  short_title = (page_title or "The Economic Times - News")[:27]
-  draw.text((39, 13), short_title, fill="#E8EAED", font=f_tab)
-  draw.text((236, 13), "x", fill="#9AA0A6", font=f_tab)
-  draw.text((268, 12), "+", fill="#9AA0A6", font=f_url)
-
-  draw.text((w - 105, 10), "—", fill="#9AA0A6", font=f_tab)
-  draw.rectangle([(w - 68, 13), (w - 58, 23)], outline="#9AA0A6", width=1)
-  draw.text((w - 32, 10), "X", fill="#9AA0A6", font=f_tab)
-
-  draw.rectangle([(0, 36), (w, top_h)], fill="#292B2F")
-  draw.text((16, 48), "<-    ->    R", fill="#9AA0A6", font=f_url)
-
-  omni_x1 = 115
-  omni_x2 = w - 145
-  draw.rounded_rectangle(
-      [(omni_x1, 42), (omni_x2, 72)], radius=15, fill="#1B1C1F"
-  )
-  draw.ellipse([(omni_x1 + 12, 50), (omni_x1 + 26, 64)], fill="#3C4043")
-  clean_u = clean_display_url(page_url)
-  draw.text((omni_x1 + 36, 48), clean_u, fill="#E8EAED", font=f_url)
-
-  inc_x1 = w - 130
-  inc_x2 = w - 35
-  draw.rounded_rectangle(
-      [(inc_x1, 44), (inc_x2, 70)], radius=13, fill="#35373B"
-  )
-  draw.text((inc_x1 + 14, 49), "Incognito", fill="#E8EAED", font=f_badge)
-  draw.text((w - 22, 47), ":", fill="#9AA0A6", font=f_url)
-
-  tb_y = top_h + h
-  draw.rectangle([(0, tb_y), (w, tb_y + bot_h)], fill="#1C1F26")
-  draw.line([(0, tb_y), (w, tb_y)], fill="#2E333D", width=1)
-  draw.text((18, tb_y + 14), "24°C  Haze", fill="#CBD5E1", font=f_tab)
-
-  cx = w // 2 - 140
-  draw.rectangle([(cx, tb_y + 13), (cx + 9, tb_y + 22)], fill="#38BDF8")
-  draw.rectangle([(cx + 11, tb_y + 13), (cx + 20, tb_y + 22)], fill="#38BDF8")
-  draw.rectangle([(cx, tb_y + 24), (cx + 9, tb_y + 33)], fill="#38BDF8")
-  draw.rectangle([(cx + 11, tb_y + 24), (cx + 20, tb_y + 33)], fill="#38BDF8")
-
-  draw.rounded_rectangle(
-      [(cx + 32, tb_y + 9), (cx + 185, tb_y + 37)], radius=14, fill="#2B303B"
-  )
-  draw.text((cx + 48, tb_y + 15), "Search", fill="#94A3B8", font=f_tab)
-
-  draw.ellipse([(cx + 200, tb_y + 12), (cx + 222, tb_y + 34)], fill="#FACC15")
-  draw.ellipse([(cx + 205, tb_y + 17), (cx + 217, tb_y + 29)], fill="#2563EB")
-  draw.line(
-      [(cx + 207, tb_y + 39), (cx + 215, tb_y + 39)], fill="#38BDF8", width=2
-  )
-
-  now_dt = datetime.now()
-  time_str = now_dt.strftime("%H:%M")
-  date_str = now_dt.strftime("%d-%m-%Y")
-  draw.text((w - 145, tb_y + 14), "ENG", fill="#E2E8F0", font=f_tab)
-  draw.text((w - 82, tb_y + 7), time_str, fill="#F8FAFC", font=f_clock)
-  draw.text((w - 96, tb_y + 23), date_str, fill="#E2E8F0", font=f_clock)
+  _draw_chrome_light_frame(draw, w, page_url, page_title)
+  _draw_windows_taskbar(draw, w, top_h + h, bot_h)
 
   canvas.save(image_path)
 
@@ -1413,7 +1717,7 @@ def run_multi_preview_batch(
         continue
 
       context = browser.new_context(
-          viewport={"width": 1440, "height": 780},
+          viewport={"width": 1366, "height": 608},
           user_agent=(
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
               " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -1654,7 +1958,7 @@ def run_multi_preview_batch(
 
               if add_browser_frame:
                 apply_chrome_incognito_and_taskbar(
-                    filepath, landed_url, page_title
+                    filepath, page.url, page_title
                 )
 
               if skip_visual_dups:
@@ -1840,7 +2144,7 @@ def run_cpd_sponsorship_batch(
       article_url = item["url"].strip()
 
       context = browser.new_context(
-          viewport={"width": 1440, "height": 780},
+          viewport={"width": 1366, "height": 608},
           user_agent=(
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
               " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -2001,7 +2305,7 @@ def run_cpd_sponsorship_batch(
 
               if add_browser_frame:
                 apply_chrome_incognito_and_taskbar(
-                    filepath, landed_url, page_title
+                    filepath, page.url, page_title
                 )
 
               if skip_visual_dups:
@@ -2161,7 +2465,7 @@ def run_order_capture(
 
     browser = p.chromium.launch(**launch_kwargs)
     context = browser.new_context(
-        viewport={"width": 1440, "height": 780},
+        viewport={"width": 1366, "height": 608},
         user_agent=(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -2293,7 +2597,7 @@ def run_order_capture(
 
           page.screenshot(path=atf_path, full_page=full_page)
           if add_browser_frame and not full_page:
-            apply_chrome_incognito_and_taskbar(atf_path, clean_u, page_title)
+            apply_chrome_incognito_and_taskbar(atf_path, page.url, page_title)
 
           d_link, d_err = (None, None)
           if gdrive_enabled:
@@ -2349,7 +2653,7 @@ def run_order_capture(
                 page.screenshot(path=btf_path, full_page=False)
                 if add_browser_frame:
                   apply_chrome_incognito_and_taskbar(
-                      btf_path, clean_u, page_title
+                      btf_path, page.url, page_title
                   )
 
                 bd_link, bd_err = (None, None)
