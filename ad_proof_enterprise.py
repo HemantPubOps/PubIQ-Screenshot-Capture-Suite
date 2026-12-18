@@ -730,6 +730,7 @@ def parse_govt_sheet_to_batch(df, tab_label):
   col_size = None
   col_target = None
   col_url = None
+  col_expresso = None
 
   for c in data_cols:
     cl = c.lower()
@@ -739,6 +740,8 @@ def parse_govt_sheet_to_batch(df, tab_label):
       col_site = c
     elif "size" in cl:
       col_size = c
+    elif "expresso" in cl or "expreso" in cl:
+      col_expresso = c
     elif "target" in cl or "unit" in cl or "slot" in cl:
       col_target = c
     elif "google preview url" in cl or "preview url" in cl or cl == "url":
@@ -766,8 +769,31 @@ def parse_govt_sheet_to_batch(df, tab_label):
         if col_site
         else extract_website_tag(p_url)
     )
+    if site_val.lower() in ("nan", "none"):
+      site_val = ""
+    if not site_val:
+      site_val = extract_website_tag(p_url)
     size_val = str(row.get(col_size, "")).strip() if col_size else ""
+    if size_val.lower() in ("nan", "none"):
+      size_val = ""
     target_val = str(row.get(col_target, "")).strip() if col_target else ""
+    if target_val.lower() in ("nan", "none"):
+      target_val = ""
+
+    expresso_val = ""
+    if col_expresso:
+      e_raw = row.get(col_expresso, "")
+      try:
+        if pd.notna(e_raw) and float(e_raw).is_integer():
+          expresso_val = str(int(float(e_raw)))
+        elif pd.isna(e_raw):
+          expresso_val = ""
+        else:
+          expresso_val = str(e_raw).strip()
+      except Exception:
+        expresso_val = str(e_raw).strip()
+      if expresso_val.lower() in ("nan", "none"):
+        expresso_val = ""
 
     units = infer_ad_units_from_campaign_row(size_val, order_val, target_val)
 
@@ -789,6 +815,8 @@ def parse_govt_sheet_to_batch(df, tab_label):
         "url": p_url,
         "units": units,
         "site": site_val,
+        "creative_size": size_val,
+        "expresso_id": expresso_val,
     })
   return batch
 
@@ -864,12 +892,33 @@ def clean_innovation_tag(innovation_type):
 
 
 def build_standard_filename(
-    folder, website_tag, innovation_type, ext="png", date_tag=None
+    folder,
+    website_tag,
+    innovation_type,
+    ext="png",
+    date_tag=None,
+    expresso_id=None,
+    creative_size=None,
 ):
   d_tag = date_tag or get_live_date_tag()
-  safe_web = "".join(c if c.isalnum() else "_" for c in website_tag)
+  safe_web = "".join(c if c.isalnum() else "_" for c in str(website_tag))
   safe_inn = clean_innovation_tag(innovation_type)
-  base_name = f"{safe_web}_{d_tag}_{safe_inn}"
+
+  expo_raw = "" if expresso_id is None else str(expresso_id).strip()
+  if expo_raw.lower() in ("nan", "none"):
+    expo_raw = ""
+  safe_expo = "".join(c if c.isalnum() else "_" for c in expo_raw).strip("_")
+
+  size_raw = "" if creative_size is None else str(creative_size).strip()
+  if size_raw.lower() in ("nan", "none"):
+    size_raw = ""
+  size_raw = size_raw.replace("×", "x").replace(" ", "")
+  safe_size = "".join(c if c.isalnum() else "_" for c in size_raw).strip("_")
+
+  if safe_expo and safe_web and safe_size:
+    base_name = f"{safe_expo}_{safe_web}_{safe_size}"
+  else:
+    base_name = f"{safe_web}_{d_tag}_{safe_inn}"
   candidate = os.path.join(folder, f"{base_name}.{ext}")
   counter = 2
   while os.path.exists(candidate):
@@ -1590,12 +1639,15 @@ def run_multi_preview_batch(
               )
 
               ts_human = datetime.now().strftime("%d-%b-%Y %I:%M:%S %p IST")
+              filename_site = item.get("site") or website_tag
               filepath = build_standard_filename(
                   save_folder,
-                  website_tag,
+                  filename_site,
                   clean_kw_tag,
                   ext="png",
                   date_tag=d_tag,
+                  expresso_id=item.get("expresso_id"),
+                  creative_size=item.get("creative_size"),
               )
 
               page.screenshot(path=filepath, full_page=False)
