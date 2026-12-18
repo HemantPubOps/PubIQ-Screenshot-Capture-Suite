@@ -1251,8 +1251,6 @@ def _draw_chrome_light_frame(draw, w, page_url, page_title):
   tab_h = 40
   toolbar_y = 40
   toolbar_h = 46
-  book_y = toolbar_y + toolbar_h
-  book_h = 26
 
   f_tab = _load_ui_font(11, bold=False)
   f_url = _load_ui_font(14, bold=False)
@@ -1412,29 +1410,6 @@ def _draw_chrome_light_frame(draw, w, page_url, page_title):
   for dy in (56, 63, 70):
     draw.ellipse([(w - 18, dy - 2), (w - 14, dy + 2)], fill="#5F6368")
 
-  # ---- Bookmarks bar (row of compact favicons like real Chrome) ----
-  draw.rectangle([(0, book_y), (w, book_y + book_h)], fill="#FFFFFF")
-  draw.line([(0, book_y + book_h - 1), (w, book_y + book_h - 1)], fill="#E0E3E7", width=1)
-  book_colors = [
-      "#EA4335", "#4285F4", "#F9AB00", "#0F9D58", "#6A1B9A",
-      "#00897B", "#D9251D", "#C62828", "#1565C0", "#EF6C00",
-  ]
-  book_labels = ["G", "D", "S", "A", "M", "T", "E", "N", "W", "X"]
-  bidx = 0
-  bx = 14
-  while bx < w - 32:
-    _draw_badge(
-        draw,
-        bx,
-        book_y + 6,
-        14,
-        book_colors[bidx % len(book_colors)],
-        book_labels[bidx % len(book_labels)],
-    )
-    bidx += 1
-    bx += 27
-  _draw_text_right(draw, w - 10, book_y + 4, "\u00bb", _load_ui_font(13, bold=True), "#5F6368")
-
 
 def _draw_windows_taskbar(draw, w, tb_y, bot_h):
   f_tray = _load_ui_font(10, bold=False)
@@ -1540,7 +1515,7 @@ def apply_chrome_incognito_and_taskbar(image_path, page_url, page_title):
   web_img = Image.open(image_path).convert("RGB")
   w, h = web_img.size
 
-  top_h = 112
+  top_h = 86
   bot_h = 48
 
   canvas = Image.new("RGB", (w, top_h + h + bot_h), "#F7F8FA")
@@ -1717,7 +1692,7 @@ def run_multi_preview_batch(
         continue
 
       context = browser.new_context(
-          viewport={"width": 1366, "height": 608},
+          viewport={"width": 1366, "height": 634},
           user_agent=(
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
               " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -2144,7 +2119,7 @@ def run_cpd_sponsorship_batch(
       article_url = item["url"].strip()
 
       context = browser.new_context(
-          viewport={"width": 1366, "height": 608},
+          viewport={"width": 1366, "height": 634},
           user_agent=(
               "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
               " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
@@ -2465,7 +2440,7 @@ def run_order_capture(
 
     browser = p.chromium.launch(**launch_kwargs)
     context = browser.new_context(
-        viewport={"width": 1366, "height": 608},
+        viewport={"width": 1366, "height": 634},
         user_agent=(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
             " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
