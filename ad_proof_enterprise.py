@@ -1376,7 +1376,7 @@ def _draw_chrome_light_frame(draw, w, page_url, page_title):
   draw.ellipse([(icx - 1, 56), (icx + 3, 60)], fill="#F7F8FA", outline="#5F6368", width=1)
   draw.ellipse([(icx - 3, 66), (icx + 1, 70)], fill="#F7F8FA", outline="#5F6368", width=1)
 
-  raw_u = str(page_url or "").strip()
+  raw_u = clean_display_url(page_url).split("#", 1)[0]
   disp_u = re.sub(r"^https?://", "", raw_u)
   disp_u = re.sub(r"^www\.", "", disp_u)
   url_max_w = max(80, omni_x2 - (omni_x1 + 42) - 38)
