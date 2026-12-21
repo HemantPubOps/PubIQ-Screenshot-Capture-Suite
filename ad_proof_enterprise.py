@@ -6,7 +6,7 @@ import os
 import re
 import tempfile
 import time
-from urllib.parse import quote, urlparse
+from urllib.parse import quote, unquote, urlparse
 import zipfile
 from fpdf import FPDF
 from google.auth.transport.requests import Request
@@ -847,11 +847,20 @@ def save_to_history(campaign_name, order_id, url, devices):
 
 
 def clean_display_url(raw_url):
-  u = str(raw_url).strip()
+  u = str(raw_url or "").strip()
+  if not u:
+    return ""
+  # GAM preview redirect wrapper: extract the real destination URL if present.
   if "redirect=" in u:
-    u = u.split("redirect=", 1)[1].split("&")[0]
-  if "?" in u:
-    u = u.split("?", 1)[0]
+    cand = u.split("redirect=", 1)[1].split("&", 1)[0]
+    try:
+      cand = unquote(cand)
+    except Exception:
+      pass
+    if cand.startswith(("http://", "https://")):
+      u = cand
+  # Remove query string and fragment from the displayed URL.
+  u = u.split("#", 1)[0].split("?", 1)[0]
   return u
 
 
