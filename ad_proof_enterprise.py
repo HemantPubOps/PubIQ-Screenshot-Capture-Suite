@@ -4,6 +4,7 @@ import io
 import json
 import os
 import re
+import tempfile
 import time
 from urllib.parse import quote, urlparse
 import zipfile
@@ -1143,20 +1144,24 @@ def send_failure_alert(webhook_url, message):
 
 
 # ================= 3. CHROME + WINDOWS 11 TASKBAR FRAME COMPOSITOR =================
+_FRAME_ASSET_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "frame")
+_FRAME_FAVICON_DIR = os.path.join(_FRAME_ASSET_DIR, "favicons")
+
+
 def _load_ui_font(size, bold=False):
   candidates = (
       [
           r"C:\Windows\Fonts\segoeuib.ttf",
           r"C:\Windows\Fonts\arialbd.ttf",
-          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
           "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
       ]
       if bold
       else [
           r"C:\Windows\Fonts\segoeui.ttf",
           r"C:\Windows\Fonts\arial.ttf",
-          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
           "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
       ]
   )
   for path in candidates:
@@ -1193,20 +1198,6 @@ def _fit_frame_text(draw, text, font, max_width):
   return raw_txt[:lo].rstrip() + ell
 
 
-def _draw_text_centered(draw, x, y, text, font, fill):
-  try:
-    bbox = draw.textbbox((0, 0), str(text), font=font)
-    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
-    draw.text(
-        (x - tw / 2 - bbox[0], y - th / 2 - bbox[1]),
-        str(text),
-        fill=fill,
-        font=font,
-    )
-  except Exception:
-    draw.text((x, y), str(text), fill=fill, font=font)
-
-
 def _draw_text_right(draw, x_right, y, text, font, fill):
   try:
     tw = draw.textlength(str(text), font=font)
@@ -1215,304 +1206,189 @@ def _draw_text_right(draw, x_right, y, text, font, fill):
   draw.text((x_right - tw, y), str(text), fill=fill, font=font)
 
 
-def _draw_badge(draw, x, y, size, bg, label):
-  draw.rounded_rectangle(
-      [(x, y), (x + size, y + size)],
-      radius=max(2, size // 5),
-      fill=bg,
-  )
-  f = _load_ui_font(max(7, int(size * 0.44)), bold=True)
-  _draw_text_centered(draw, x + size / 2, y + size / 2, str(label)[:3], f, "#FFFFFF")
+def _frame_asset(name):
+  path = os.path.join(_FRAME_ASSET_DIR, name)
+  return path if os.path.isfile(path) else None
 
 
-def _frame_site_identity(page_url, page_title):
-  u = str(page_url or "").lower()
-  t = str(page_title or "").lower()
-  if "timesofindia" in u or "times of india" in t:
-    return "#D9251D", "TOI"
-  if "economictimes" in u or "economic times" in t:
-    return "#C62828", "ET"
-  if "navbharattimes" in u:
-    return "#1565C0", "NBT"
-  if "maharashtratimes" in u:
-    return "#AD1457", "MT"
-  if "vijaykarnataka" in u:
-    return "#E65100", "VK"
-  if "samayam" in u:
-    return "#00796B", "SM"
-  if "eisamay" in u:
-    return "#6A1B9A", "ES"
-  if "iamgujarat" in u:
-    return "#EF6C00", "IG"
-  return "#1A73E8", "WEB"
+def _favicon_candidates(host):
+  host = (host or "").lower().strip(".")
+  if not host:
+    return []
+  out = [host]
+  parts = host.split(".")
+  for i in range(1, len(parts) - 1):
+    out.append(".".join(parts[i:]))
+  return out
 
 
-def _draw_chrome_light_frame(draw, w, page_url, page_title):
-  tab_h = 40
-  toolbar_y = 40
-  toolbar_h = 46
+def _normalize_favicon(img):
+  img = img.convert("RGBA")
+  w, h = img.size
+  side = min(w, h)
+  if w != h:
+    left = (w - side) // 2
+    top = (h - side) // 2
+    img = img.crop((left, top, left + side, top + side))
+  return img.resize((16, 16), Image.LANCZOS)
 
-  f_tab = _load_ui_font(11, bold=False)
-  f_url = _load_ui_font(14, bold=False)
-  f_small = _load_ui_font(10, bold=False)
 
-  # ---- Tab strip (Chrome light theme) ----
-  draw.rectangle([(0, 0), (w, tab_h)], fill="#D9E2F0")
+def _get_frame_favicon(page_url):
+  try:
+    host = (urlparse(str(page_url or "")).hostname or "").lower().replace("www.", "")
+  except Exception:
+    host = ""
+  candidates = _favicon_candidates(host)
 
-  site_color, site_label = _frame_site_identity(page_url, page_title)
-  controls_w = 150
-  ask_w = 152
-  plus_w = 36
-  active_w = 210
-  tab_w = 108
-  avail = max(0, w - (controls_w + ask_w + plus_w + active_w + 26) - 8)
-  bg_tabs = [
-      ("Inbox", "#EA4335"),
-      ("Analytics", "#F9AB00"),
-      ("Ad Manager", "#4285F4"),
-      ("Sheets", "#0F9D58"),
-      ("Drive", "#4285F4"),
-      ("Reports", "#6A1B9A"),
-      ("Calendar", "#1A73E8"),
-      ("Chat", "#00897B"),
-  ]
-  n_bg = max(0, min(len(bg_tabs), avail // tab_w))
-  tx = 4
-  for i in range(n_bg):
-    label, color = bg_tabs[i]
-    draw.rounded_rectangle(
-        [(tx, 7), (tx + tab_w - 4, tab_h)], radius=7, fill="#C9D4E4"
-    )
-    _draw_badge(draw, tx + 8, 14, 15, color, label[:1].upper())
-    t_lbl = _fit_frame_text(draw, label, f_tab, tab_w - 48)
-    draw.text((tx + 28, 15), t_lbl, fill="#3C4043", font=f_tab)
-    draw.text((tx + tab_w - 20, 13), "x", fill="#5F6368", font=f_tab)
-    tx += tab_w
+  # 1) Bundled real favicons (offline, crisp, deterministic)
+  try:
+    files = sorted(os.listdir(_FRAME_FAVICON_DIR))
+  except Exception:
+    files = []
+  for cand in candidates:
+    for fname in files:
+      if not fname.lower().endswith(".png"):
+        continue
+      base = os.path.splitext(fname)[0].lower()
+      if cand == base or cand.endswith("." + base) or base.endswith("." + cand):
+        try:
+          with Image.open(os.path.join(_FRAME_FAVICON_DIR, fname)) as im:
+            return _normalize_favicon(im)
+        except Exception:
+          pass
 
-  plus_x = tx + 8
-  draw.text((plus_x, 7), "+", fill="#3C4043", font=_load_ui_font(20, bold=False))
-  tx = plus_x + plus_w
+  if not host:
+    return None
 
-  active_x1 = tx
-  active_x2 = active_x1 + active_w
-  max_active_x2 = w - controls_w - ask_w - 18
-  if active_x2 > max_active_x2:
-    active_w = max(130, max_active_x2 - active_x1)
-    active_x2 = active_x1 + active_w
-  draw.rounded_rectangle(
-      [(active_x1, 5), (active_x2, tab_h + 2)], radius=9, fill="#F7F8FA"
-  )
-  draw.rectangle(
-      [(active_x1 + 2, tab_h - 1), (active_x2 - 2, tab_h + 1)], fill="#F7F8FA"
-  )
-  _draw_badge(draw, active_x1 + 10, 13, 16, site_color, site_label)
-  active_title = (page_title or site_label).strip() or site_label
-  active_title = _fit_frame_text(draw, active_title, f_tab, active_w - 56)
-  draw.text((active_x1 + 32, 15), active_title, fill="#202124", font=f_tab)
-  draw.text((active_x2 - 20, 13), "x", fill="#5F6368", font=f_tab)
+  # 2) Runtime fetch for any other publisher site (cached in temp)
+  cache_dir = os.path.join(tempfile.gettempdir(), "pubiq_favicons")
+  try:
+    os.makedirs(cache_dir, exist_ok=True)
+  except Exception:
+    cache_dir = ""
+  cache_path = os.path.join(cache_dir, host + ".png") if cache_dir else ""
+  if cache_path and os.path.isfile(cache_path):
+    try:
+      with Image.open(cache_path) as im:
+        return _normalize_favicon(im)
+    except Exception:
+      pass
 
-  ask_x2 = w - controls_w - 12
-  ask_x1 = ask_x2 - ask_w
-  draw.rounded_rectangle(
-      [(ask_x1, 8), (ask_x2, 32)],
-      radius=12,
-      fill="#E8F0FE",
-      outline="#C6DAFC",
-      width=1,
-  )
-  scx, scy = ask_x1 + 17, 20
-  draw.polygon(
-      [
-          (scx, scy - 6),
-          (scx + 2, scy - 2),
-          (scx + 6, scy),
-          (scx + 2, scy + 2),
-          (scx, scy + 6),
-          (scx - 2, scy + 2),
-          (scx - 6, scy),
-          (scx - 2, scy - 2),
-      ],
-      fill="#1A73E8",
-  )
+  fetch_urls = [f"https://www.google.com/s2/favicons?domain={host}&sz=64"]
+  try:
+    parsed = urlparse(str(page_url or ""))
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+      fetch_urls.append(f"{parsed.scheme}://{parsed.netloc}/favicon.ico")
+  except Exception:
+    pass
+  for url in fetch_urls:
+    try:
+      resp = requests.get(url, timeout=6, headers={"User-Agent": "Mozilla/5.0"})
+      if resp.status_code == 200 and len(resp.content) > 80:
+        im = Image.open(io.BytesIO(resp.content))
+        if cache_path:
+          try:
+            im.save(cache_path)
+          except Exception:
+            pass
+        return _normalize_favicon(im)
+    except Exception:
+      continue
+  return None
+
+
+def _draw_favicon_fallback(canvas, x, y, page_url):
+  # Only used if the real site favicon cannot be loaded at all.
+  host = (urlparse(str(page_url or "")).hostname or "").lower().replace("www.", "")
+  label = (host.split(".")[0][:2] or "WEB").upper()
+  colors = {
+      "timesofindia": "#D9251D",
+      "economictimes": "#C62828",
+      "navbharattimes": "#3F2A8A",
+      "maharashtratimes": "#0B5CAD",
+      "vijaykarnataka": "#111111",
+      "eisamay": "#F59E0B",
+      "iamgujarat": "#0E7C9B",
+      "samayam": "#E11D48",
+  }
+  bg = next((c for k, c in colors.items() if k in host), "#1A73E8")
+  draw = ImageDraw.Draw(canvas)
+  draw.rounded_rectangle([(x, y), (x + 16, y + 16)], radius=4, fill=bg)
+  f = _load_ui_font(7, bold=True)
+  bbox = draw.textbbox((0, 0), label, font=f)
+  tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
   draw.text(
-      (ask_x1 + 28, 13), "Ask Gemini", fill="#1A73E8", font=_load_ui_font(11, bold=True)
+      (x + (16 - tw) / 2 - bbox[0], y + (16 - th) / 2 - bbox[1]),
+      label,
+      fill="#FFFFFF",
+      font=f,
   )
 
-  # Window controls (minimize, maximize, close)
-  draw.line([(w - 118, 20), (w - 104, 20)], fill="#3C4043", width=1)
-  draw.rectangle([(w - 76, 14), (w - 62, 26)], outline="#3C4043", width=1)
-  draw.line([(w - 34, 14), (w - 20, 26)], fill="#3C4043", width=1)
-  draw.line([(w - 34, 26), (w - 20, 14)], fill="#3C4043", width=1)
 
-  # ---- Toolbar / Omnibox row ----
-  y1, y2 = toolbar_y, toolbar_y + toolbar_h
-  draw.rectangle([(0, y1), (w, y2)], fill="#F7F8FA")
-  draw.line([(0, y2), (w, y2)], fill="#DADCE0", width=1)
+def _draw_chrome_light_frame(canvas, page_url, page_title):
+  w = canvas.width
+  top_path = _frame_asset("chrome_top_base.png")
+  if top_path:
+    with Image.open(top_path) as top_img:
+      top_img = top_img.convert("RGB")
+      if top_img.size != (w, 86):
+        top_img = top_img.resize((w, 86), Image.LANCZOS)
+      canvas.paste(top_img, (0, 0))
+  else:
+    # Minimal safe fallback if the bundled frame asset is missing.
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle([(0, 0), (w, 40)], fill="#DEE1E6")
+    draw.rectangle([(0, 40), (w, 86)], fill="#FFFFFF")
+    draw.line([(0, 85), (w, 85)], fill="#DADCE0", width=1)
+    draw.rounded_rectangle([(945, 6), (1010, 42)], radius=8, fill="#FFFFFF")
+    draw.rounded_rectangle([(108, 46), (w - 218, 80)], radius=17, fill="#EEEDEB")
 
-  # Back / Forward / Reload
-  draw.line([(32, 56), (22, 63)], fill="#5F6368", width=2)
-  draw.line([(22, 63), (32, 70)], fill="#5F6368", width=2)
-  draw.line([(52, 56), (62, 63)], fill="#BDC1C6", width=2)
-  draw.line([(62, 63), (52, 70)], fill="#BDC1C6", width=2)
-  draw.arc([(76, 56), (92, 72)], start=40, end=330, fill="#5F6368", width=2)
-  draw.polygon([(92, 55), (92, 63), (85, 59)], fill="#5F6368")
+  # Real site favicon in the active tab (same 16x16 slot as Chrome).
+  fav = _get_frame_favicon(page_url)
+  if fav is not None:
+    canvas.paste(fav, (953, 12), fav)
+  else:
+    _draw_favicon_fallback(canvas, 953, 12, page_url)
 
-  omni_x1, omni_y1 = 108, 46
-  omni_x2, omni_y2 = w - 218, 80
-  draw.rounded_rectangle(
-      [(omni_x1, omni_y1), (omni_x2, omni_y2)],
-      radius=17,
-      fill="#EEF2F7",
-      outline="#DCE2EA",
-      width=1,
-  )
-
-  # Site controls icon inside omnibox
-  icx = omni_x1 + 19
-  draw.line([(icx - 5, 58), (icx + 5, 58)], fill="#5F6368", width=1)
-  draw.line([(icx - 5, 68), (icx + 5, 68)], fill="#5F6368", width=1)
-  draw.ellipse([(icx - 1, 56), (icx + 3, 60)], fill="#F7F8FA", outline="#5F6368", width=1)
-  draw.ellipse([(icx - 3, 66), (icx + 1, 70)], fill="#F7F8FA", outline="#5F6368", width=1)
-
+  # Clean URL (preview query removed) inside the real omnibox.
+  draw = ImageDraw.Draw(canvas)
   raw_u = clean_display_url(page_url).split("#", 1)[0]
   disp_u = re.sub(r"^https?://", "", raw_u)
   disp_u = re.sub(r"^www\.", "", disp_u)
-  url_max_w = max(80, omni_x2 - (omni_x1 + 42) - 38)
+  f_url = _load_ui_font(14, bold=False)
+  url_x = 156
+  url_max_w = 784 - url_x
   disp_u = _fit_frame_text(draw, disp_u, f_url, url_max_w)
-  draw.text((omni_x1 + 42, 54), disp_u, fill="#202124", font=f_url)
-
-  # Star (bookmark) inside right side of omnibox
-  draw.text(
-      (omni_x2 - 28, 50),
-      "\u2606",
-      fill="#5F6368",
-      font=_load_ui_font(17, bold=False),
-  )
-
-  # Right-side toolbar icons
-  ext_x = omni_x2 + 22
-  draw.rounded_rectangle(
-      [(ext_x - 6, 56), (ext_x + 6, 70)], radius=3, outline="#5F6368", width=1
-  )
-  dl_x = ext_x + 28
-  draw.line([(dl_x, 55), (dl_x, 66)], fill="#5F6368", width=2)
-  draw.line([(dl_x - 4, 62), (dl_x, 66)], fill="#5F6368", width=2)
-  draw.line([(dl_x + 4, 62), (dl_x, 66)], fill="#5F6368", width=2)
-  draw.line([(dl_x - 7, 70), (dl_x + 7, 70)], fill="#5F6368", width=1)
-
-  prof_cx, prof_cy = w - 92, 63
-  draw.ellipse([(prof_cx - 13, prof_cy - 13), (prof_cx + 13, prof_cy + 13)], fill="#1A73E8")
-  _draw_text_centered(draw, prof_cx, prof_cy, "H", _load_ui_font(12, bold=True), "#FFFFFF")
-  draw.rounded_rectangle(
-      [(w - 72, 52), (w - 34, 74)], radius=11, fill="#E8F0FE", outline="#C6DAFC", width=1
-  )
-  _draw_text_centered(draw, w - 53, 63, "Work", f_small, "#1A73E8")
-  for dy in (56, 63, 70):
-    draw.ellipse([(w - 18, dy - 2), (w - 14, dy + 2)], fill="#5F6368")
+  draw.text((url_x, 54), disp_u, fill="#202124", font=f_url)
 
 
-def _draw_windows_taskbar(draw, w, tb_y, bot_h):
-  f_tray = _load_ui_font(10, bold=False)
-  f_tray_b = _load_ui_font(10, bold=True)
-  f_time = _load_ui_font(12, bold=False)
-  f_badge = _load_ui_font(8, bold=True)
+def _draw_windows_taskbar(canvas, tb_y, bot_h):
+  w = canvas.width
+  tb_path = _frame_asset("taskbar_base.png")
+  if tb_path:
+    with Image.open(tb_path) as tb_img:
+      tb_img = tb_img.convert("RGB")
+      if tb_img.size != (w, bot_h):
+        tb_img = tb_img.resize((w, bot_h), Image.LANCZOS)
+      canvas.paste(tb_img, (0, tb_y))
+  else:
+    draw = ImageDraw.Draw(canvas)
+    draw.rectangle([(0, tb_y), (w, tb_y + bot_h)], fill="#D7DCEB")
+    draw.line([(0, tb_y), (w, tb_y)], fill="#B1B3BD", width=1)
 
-  draw.rectangle([(0, tb_y), (w, tb_y + bot_h)], fill="#F1F4F8")
-  draw.line([(0, tb_y), (w, tb_y)], fill="#DDE2E8", width=1)
-  cy = tb_y + bot_h // 2
-
-  def draw_chrome_icon(cx, cy):
-    box = [(cx - 10, cy - 10), (cx + 10, cy + 10)]
-    draw.arc(box, start=205, end=335, fill="#EA4335", width=4)
-    draw.arc(box, start=335, end=360, fill="#FBBC04", width=4)
-    draw.arc(box, start=0, end=90, fill="#FBBC04", width=4)
-    draw.arc(box, start=90, end=205, fill="#34A853", width=4)
-    draw.ellipse([(cx - 5, cy - 5), (cx + 5, cy + 5)], fill="#4285F4", outline="#FFFFFF", width=2)
-
-  # Left-aligned Windows 11 taskbar icons (matching the reference desktop)
-  step = 54
-  cx = 38
-  # 1) Windows Start
-  for dx, dy, col in [(-9, -9, "#0078D4"), (1, -9, "#0078D4"), (-9, 1, "#28A8EA"), (1, 1, "#28A8EA")]:
-    draw.rectangle([(cx + dx, cy + dy), (cx + dx + 8, cy + dy + 8)], fill=col)
-  cx += step
-  # 2) Search
-  draw.ellipse([(cx - 9, cy - 9), (cx + 3, cy + 3)], outline="#3C4043", width=2)
-  draw.line([(cx + 2, cy + 2), (cx + 9, cy + 9)], fill="#3C4043", width=2)
-  cx += step
-  # 3) Task View
-  draw.rounded_rectangle([(cx - 9, cy - 8), (cx + 3, cy + 4)], radius=2, outline="#3C4043", width=1)
-  draw.rounded_rectangle([(cx - 3, cy - 2), (cx + 9, cy + 10)], radius=2, outline="#3C4043", width=1)
-  cx += step
-  # 4) Chrome (active app)
-  draw_chrome_icon(cx, cy)
-  draw.rounded_rectangle([(cx - 9, tb_y + bot_h - 5), (cx + 9, tb_y + bot_h - 2)], radius=1, fill="#0078D4")
-  cx += step
-  # 5) ChatGPT-style AI app
-  draw.ellipse([(cx - 12, cy - 12), (cx + 12, cy + 12)], fill="#10A37F")
-  _draw_text_centered(draw, cx, cy, "AI", f_badge, "#FFFFFF")
-  cx += step
-  # 6) Orange app
-  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=5, fill="#F97316")
-  _draw_text_centered(draw, cx, cy, "Y", f_tray_b, "#FFFFFF")
-  cx += step
-  # 7) Excel
-  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=4, fill="#107C41")
-  draw.line([(cx - 5, cy - 5), (cx + 5, cy + 5)], fill="#FFFFFF", width=2)
-  draw.line([(cx - 5, cy + 5), (cx + 5, cy - 5)], fill="#FFFFFF", width=2)
-  cx += step
-  # 8) VS Code
-  draw.rounded_rectangle([(cx - 11, cy - 11), (cx + 11, cy + 11)], radius=4, fill="#007ACC")
-  _draw_text_centered(draw, cx, cy, "</>", _load_ui_font(8, bold=True), "#FFFFFF")
-  cx += step
-  # 9) WhatsApp with unread badge
-  draw.ellipse([(cx - 12, cy - 12), (cx + 12, cy + 12)], fill="#25D366")
-  draw.ellipse([(cx - 6, cy - 6), (cx + 6, cy + 5)], outline="#FFFFFF", width=2)
-  draw.line([(cx - 4, cy + 4), (cx - 6, cy + 8)], fill="#FFFFFF", width=2)
-  draw.ellipse([(cx + 4, cy - 14), (cx + 17, cy - 1)], fill="#E53935")
-  _draw_text_centered(draw, cx + 10.5, cy - 7.5, "12", f_badge, "#FFFFFF")
-  cx += step
-  # 10) Edge
-  draw.ellipse([(cx - 11, cy - 11), (cx + 11, cy + 11)], fill="#0078D4")
-  draw.arc([(cx - 11, cy - 11), (cx + 11, cy + 11)], start=20, end=220, fill="#7ED957", width=4)
-  cx += step
-
-  # ---- System tray (right) ----
-  right = w - 12
+  # Current IST time/date drawn into the real Windows 11 system tray.
+  draw = ImageDraw.Draw(canvas)
   ist_now = datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)
-  _draw_text_right(draw, right, tb_y + 8, ist_now.strftime("%H:%M"), f_time, "#1F2328")
-  _draw_text_right(draw, right, tb_y + 24, ist_now.strftime("%d-%m-%Y"), f_tray, "#1F2328")
-
-  bx = right - 112
-  draw.rounded_rectangle([(bx, cy - 6), (bx + 22, cy + 6)], radius=2, outline="#3C4043", width=1)
-  draw.rectangle([(bx + 2, cy - 4), (bx + 20, cy + 4)], fill="#3C4043")
-  draw.rectangle([(bx + 23, cy - 2), (bx + 25, cy + 2)], fill="#3C4043")
-  draw.text((bx + 31, cy - 6), "100%", fill="#1F2328", font=f_tray)
-
-  spx = bx - 30
-  draw.polygon(
-      [(spx - 8, cy - 3), (spx - 3, cy - 3), (spx + 3, cy - 8), (spx + 3, cy + 8), (spx - 3, cy + 3), (spx - 8, cy + 3)],
-      fill="#3C4043",
-  )
-  draw.line([(spx + 6, cy - 4), (spx + 8, cy)], fill="#3C4043", width=1)
-  draw.line([(spx + 8, cy), (spx + 6, cy + 4)], fill="#3C4043", width=1)
-
-  wx = spx - 26
-  for rr in (5, 9, 13):
-    draw.arc([(wx - rr, cy - 2 - rr), (wx + rr, cy - 2 + rr)], start=225, end=315, fill="#3C4043", width=1)
-  draw.ellipse([(wx - 2, cy + 2), (wx + 2, cy + 6)], fill="#3C4043")
-
-  lang_x = wx - 48
-  draw.text((lang_x, tb_y + 8), "ENG", fill="#1F2328", font=f_tray)
-  draw.text((lang_x, tb_y + 24), "IN", fill="#1F2328", font=f_tray)
-
-  chx = lang_x - 18
-  draw.line([(chx - 4, cy + 2), (chx, cy - 2)], fill="#3C4043", width=1)
-  draw.line([(chx, cy - 2), (chx + 4, cy + 2)], fill="#3C4043", width=1)
+  f_time = _load_ui_font(12, bold=False)
+  f_date = _load_ui_font(10, bold=False)
+  right_x = w - 16
+  _draw_text_right(draw, right_x, tb_y + 8, ist_now.strftime("%H:%M"), f_time, "#1F2328")
+  _draw_text_right(draw, right_x, tb_y + 26, ist_now.strftime("%d-%m-%Y"), f_date, "#1F2328")
 
 
 def apply_chrome_incognito_and_taskbar(image_path, page_url, page_title):
-  web_img = Image.open(image_path).convert("RGB")
+  with Image.open(image_path) as src:
+    web_img = src.convert("RGB")
   w, h = web_img.size
 
   top_h = 86
@@ -1520,10 +1396,9 @@ def apply_chrome_incognito_and_taskbar(image_path, page_url, page_title):
 
   canvas = Image.new("RGB", (w, top_h + h + bot_h), "#F7F8FA")
   canvas.paste(web_img, (0, top_h))
-  draw = ImageDraw.Draw(canvas)
 
-  _draw_chrome_light_frame(draw, w, page_url, page_title)
-  _draw_windows_taskbar(draw, w, top_h + h, bot_h)
+  _draw_chrome_light_frame(canvas, page_url, page_title)
+  _draw_windows_taskbar(canvas, top_h + h, bot_h)
 
   canvas.save(image_path)
 
