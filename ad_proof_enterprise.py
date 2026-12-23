@@ -6,6 +6,7 @@ import os
 import re
 import tempfile
 import time
+import urllib.request
 from urllib.parse import quote, unquote, urlparse
 import zipfile
 from fpdf import FPDF
@@ -1579,6 +1580,49 @@ def wait_for_ad_creative_loaded(page, dom_id, max_wait_ms=10000):
 
 
 # ================= 5A. PREVIEW URL BATCH ENGINE (GOVT & STANDARD/BULK) =================
+def install_toi_document_route(page):
+  """Bypass TOI's Akamai 403 for the main HTML document.
+
+  Headless Chromium gets "403 Access Denied" from timesofindia.indiatimes.com
+  even though the same URL returns 200 to a plain HTTP client. Fetch only the
+  document HTML via urllib and let the browser load all scripts/ads normally,
+  so the GAM preview and live ad slots still render inside Chromium.
+  """
+  chrome_headers = {
+      "User-Agent": (
+          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+          " (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+      ),
+      "Accept": (
+          "text/html,application/xhtml+xml,application/xml;q=0.9,"
+          "image/avif,image/webp,*/*;q=0.8"
+      ),
+      "Accept-Language": "en-IN,en-GB;q=0.9,en-US;q=0.8,en;q=0.7",
+  }
+
+  def _handle_route(route):
+    req = route.request
+    if (
+        req.resource_type == "document"
+        and "timesofindia.indiatimes.com" in req.url.lower()
+    ):
+      try:
+        http_req = urllib.request.Request(req.url, headers=chrome_headers)
+        with urllib.request.urlopen(http_req, timeout=30) as resp:
+          body = resp.read()
+          route.fulfill(
+              status=200,
+              content_type="text/html; charset=utf-8",
+              body=body,
+          )
+          return
+      except Exception:
+        pass
+    route.continue_()
+
+  page.route("**/*", _handle_route)
+
+
 def run_multi_preview_batch(
     batch_items,
     max_retries,
@@ -1645,6 +1689,8 @@ def run_multi_preview_batch(
           },
       )
       page = context.new_page()
+      if "timesofindia.indiatimes.com" in preview_url.lower():
+        install_toi_document_route(page)
       pending_kws = list(unique_kws_for_url)
       all_seen_units = []
       captured_dom_ids_this_page = set()
