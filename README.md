@@ -46,7 +46,10 @@ GitHub Actions always uses **UTC**, so `06:00 UTC` is **11:30 AM IST**.
 2. **Refresh preview URLs** — Runs `update_sheet_preview_urls.py` to fill `Campaign Details` Column G using the latest `Site_URLS` links.
 3. **Read Google Sheet** — Loads the `Campaign Details` tab and gets all preview URLs with their details.
 4. **Open preview URL** — Opens each link in headless Chromium, closes popups, scrolls the page so the ad loads.
-5. **Find the ad** — Looks for the target ad slot based on Creative Size (for example `300x250` → MREC, `728x90` → Leaderboard).
+5. **Find the ad** — Creative Size decides the page-level ad unit:
+   - `728x90` → ad unit name containing **`ATF`**
+   - `300x250` → ad unit **`MREC_1`**
+   - These slots load on the initial page view (no full-page scroll needed). For `MREC_1`, the page scrolls only the minimum needed to keep the full `300x250` creative visible in the screenshot.
 6. **Take screenshot** — Captures the page, then adds:
    - Light Chrome browser frame (tabs + clean address bar, no bookmarks bar)
    - Windows 11 taskbar

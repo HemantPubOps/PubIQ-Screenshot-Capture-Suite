@@ -708,18 +708,42 @@ def infer_ad_units_from_campaign_row(size_str, order_str, target_str):
   if target_str and target_str.lower() != "nan":
     return [u.strip() for u in target_str.split(",") if u.strip()]
 
-  combined = f"{size_str} {order_str}".lower()
-  if "728x90" in combined or "_lb_" in combined or "leaderboard" in combined:
-    return ["Leaderboard"]
-  if "300x250" in combined or "mrec" in combined:
-    return ["MREC_1"]
-  if "320x50" in combined or "300x50" in combined or "banner" in combined:
+  size_norm = (
+      str(size_str or "")
+      .lower()
+      .replace("×", "x")
+      .replace(" ", "")
+  )
+  combined = f"{size_norm} {str(order_str or '').lower()}"
+
+  # Govt/DAVP sheet mapping: creative size -> page-level ad unit.
+  # 728x90 creative renders in the page-level ATF unit; 300x250 renders in MREC_1.
+  if "728x90" in size_norm:
     return ["ATF"]
-  if "skin" in combined or "gutter" in combined:
+  if "300x250" in size_norm:
+    return ["MREC_1"]
+  if "320x50" in size_norm or "300x50" in size_norm:
+    return ["ATF"]
+  if (
+      "125x600" in size_norm
+      or "160x600" in size_norm
+      or "skin" in combined
+      or "gutter" in combined
+  ):
     return ["SKIN_RHS", "SKIN_LHS"]
   if "cube" in combined:
     return ["Cube"]
-  if "int" in combined or "interstitial" in combined:
+  if "interstitial" in combined or "int" in combined:
+    return ["INT"]
+
+  # Fallback when Creative Size is blank/unknown: use order name hints.
+  if "728x90" in combined or "_lb_" in combined or "leaderboard" in combined:
+    return ["ATF"]
+  if "300x250" in combined or "mrec" in combined:
+    return ["MREC_1"]
+  if "banner" in combined:
+    return ["ATF"]
+  if "int" in combined:
     return ["INT"]
   return ["MREC_1"]
 
@@ -980,6 +1004,12 @@ def matches_target_unit(unit_path, dom_id, target_kw):
   if kw_norm == "skin":
     return ("skin" in norm_combined) or ("gutter" in norm_combined)
 
+  if kw_norm == "atf":
+    return ("atf" in tokens) or ("atf" in norm_combined)
+
+  if kw_norm == "mrec1":
+    return ("mrec1" in norm_combined) or ("mrec" in tokens and "1" in tokens)
+
   if kw_norm in ("leaderboard", "lb", "728x90"):
     return (
         ("leaderboard" in norm_combined)
@@ -995,7 +1025,6 @@ def matches_target_unit(unit_path, dom_id, target_kw):
     return (
         (f"mrec{num}" in norm_combined)
         or ("mrec" in tokens and num in tokens)
-        or (num == "1" and ("mrec" in tokens or "300x250" in norm_combined))
     )
 
   return kw_norm in norm_combined
@@ -1677,55 +1706,68 @@ def run_multi_preview_batch(
 
           max_scroll_steps = 30
           rendered_slots = scan_slots()
+          top_view_only = all(
+              normalize_kw(clean_innovation_tag(k)) in ("atf", "mrec1")
+              for k in pending_kws
+          )
 
-          for s_idx in range(max_scroll_steps):
-            if all(is_unit_ready(rendered_slots, k) for k in pending_kws):
-              break
-
-            page.evaluate(
-                """() => {
-                    document.documentElement.style.setProperty('overflow', 'auto', 'important');
-                    document.body.style.setProperty('overflow', 'auto', 'important');
-                    window.scrollBy(0, 650);
-                }"""
-            )
-            page.mouse.wheel(0, 650)
-            page.wait_for_timeout(1800)
-
-            scroll_metrics = page.evaluate(
-                """() => ({
-                    scrollY: Math.round(window.scrollY || document.documentElement.scrollTop || 0),
-                    clientH: document.documentElement.clientHeight,
-                    totalH: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
-                })"""
-            )
-            rendered_slots = scan_slots()
-
-            render_live_telemetry_card(
-                status_box,
-                job_idx,
-                total_jobs,
-                campaign_name,
-                attempt,
-                max_retries,
-                2,
-                "Scanning Ad Inventory",
-                (
-                    f"Scroll depth {scroll_metrics['scrollY']}px /"
-                    f" {scroll_metrics['totalH']}px • Target slots:"
-                    f" {', '.join(pending_kws)}"
-                ),
-                cap_now,
-                dup_now,
-            )
-
-            if (
-                scroll_metrics["scrollY"] + scroll_metrics["clientH"]
-                >= scroll_metrics["totalH"] - 15
-            ):
-              page.wait_for_timeout(2500)
+          if top_view_only:
+            # ATF / MREC_1 are page-level slots visible on initial load.
+            # Do not scroll down searching; just poll in place for the creative.
+            for _ in range(4):
+              if all(is_unit_ready(rendered_slots, k) for k in pending_kws):
+                break
+              page.wait_for_timeout(1500)
               rendered_slots = scan_slots()
-              break
+          else:
+            for s_idx in range(max_scroll_steps):
+              if all(is_unit_ready(rendered_slots, k) for k in pending_kws):
+                break
+
+              page.evaluate(
+                  """() => {
+                      document.documentElement.style.setProperty('overflow', 'auto', 'important');
+                      document.body.style.setProperty('overflow', 'auto', 'important');
+                      window.scrollBy(0, 650);
+                  }"""
+              )
+              page.mouse.wheel(0, 650)
+              page.wait_for_timeout(1800)
+
+              scroll_metrics = page.evaluate(
+                  """() => ({
+                      scrollY: Math.round(window.scrollY || document.documentElement.scrollTop || 0),
+                      clientH: document.documentElement.clientHeight,
+                      totalH: Math.max(document.body.scrollHeight, document.documentElement.scrollHeight)
+                  })"""
+              )
+              rendered_slots = scan_slots()
+
+              render_live_telemetry_card(
+                  status_box,
+                  job_idx,
+                  total_jobs,
+                  campaign_name,
+                  attempt,
+                  max_retries,
+                  2,
+                  "Scanning Ad Inventory",
+                  (
+                      f"Scroll depth {scroll_metrics['scrollY']}px /"
+                      f" {scroll_metrics['totalH']}px • Target slots:"
+                      f" {', '.join(pending_kws)}"
+                  ),
+                  cap_now,
+                  dup_now,
+              )
+
+              if (
+                  scroll_metrics["scrollY"] + scroll_metrics["clientH"]
+                  >= scroll_metrics["totalH"] - 15
+              ):
+                page.wait_for_timeout(2500)
+                rendered_slots = scan_slots()
+                break
 
           all_seen_units = [
               s["unitPath"] or s["domId"]
@@ -1759,14 +1801,30 @@ def run_multi_preview_batch(
                   or matched_slot.get("isOverlay", False)
               )
 
+              is_top_view_slot = kw_norm in ("atf", "mrec1")
               page.evaluate(
-                  """({ targetDomId, shouldHighlight, isSpecial }) => {
+                  """({ targetDomId, shouldHighlight, isSpecial, isTopView }) => {
                       document.querySelectorAll("div[id^='div-gpt-ad']").forEach(d => {
                           d.style.outline = "none";
                       });
                       const el = document.getElementById(targetDomId);
                       if (el) {
-                          if (!isSpecial) {
+                          if (isTopView) {
+                              // Keep ATF at top; for MREC_1 scroll only the minimum
+                              // needed so the full 300x250 creative is visible.
+                              const rect = el.getBoundingClientRect();
+                              const vh = window.innerHeight || document.documentElement.clientHeight || 634;
+                              const margin = 14;
+                              let delta = 0;
+                              if (rect.bottom > vh - margin) {
+                                  delta = rect.bottom - (vh - margin);
+                              } else if (rect.top < margin) {
+                                  delta = rect.top - margin;
+                              }
+                              if (Math.abs(delta) > 1) {
+                                  window.scrollBy(0, delta);
+                              }
+                          } else if (!isSpecial) {
                               el.scrollIntoView({ behavior: 'instant', block: 'center' });
                           } else {
                               window.scrollTo(0, 0);
@@ -1781,8 +1839,11 @@ def run_multi_preview_batch(
                       "targetDomId": matched_slot["domId"],
                       "shouldHighlight": highlight_ad,
                       "isSpecial": is_special_floating,
+                      "isTopView": is_top_view_slot,
                   },
               )
+              if is_top_view_slot:
+                page.wait_for_timeout(600)
 
               render_live_telemetry_card(
                   status_box,
