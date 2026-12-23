@@ -634,18 +634,48 @@ def upload_file_to_daily_drive_folder(
         else "image/png"
     )
     media = MediaFileUpload(local_filepath, mimetype=mime, resumable=True)
-    file_meta = {"name": file_name, "parents": [day_id]}
 
-    uploaded = (
+    # Re-runs on the same day should replace the existing file instead of
+    # creating duplicate screenshots with the same name.
+    safe_name = file_name.replace("'", "\\'")
+    existing = (
         service.files()
-        .create(
-            body=file_meta,
-            media_body=media,
-            fields="id, webViewLink",
+        .list(
+            q=(
+                f"name = '{safe_name}' and '{day_id}' in parents"
+                " and trashed = false"
+            ),
+            spaces="drive",
+            fields="files(id, name)",
             supportsAllDrives=True,
+            includeItemsFromAllDrives=True,
         )
         .execute()
+        .get("files", [])
     )
+    if existing:
+      uploaded = (
+          service.files()
+          .update(
+              fileId=existing[0]["id"],
+              media_body=media,
+              fields="id, webViewLink",
+              supportsAllDrives=True,
+          )
+          .execute()
+      )
+    else:
+      file_meta = {"name": file_name, "parents": [day_id]}
+      uploaded = (
+          service.files()
+          .create(
+              body=file_meta,
+              media_body=media,
+              fields="id, webViewLink",
+              supportsAllDrives=True,
+          )
+          .execute()
+      )
     return uploaded.get("webViewLink"), None
   except Exception as e:
     return None, str(e)
