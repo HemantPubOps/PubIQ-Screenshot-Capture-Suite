@@ -1656,6 +1656,12 @@ def run_multi_preview_batch(
             bypass_et_interstitial(page, status_box=status_box, dev=dev)
           dismiss_popups(page)
 
+          # Ad expandos / late-filling banners (e.g. ET leaderboard expando)
+          # push page content down after load. Wait 20s so the final layout
+          # settles before locating the target slot and taking the screenshot.
+          page.wait_for_timeout(20000)
+          dismiss_popups(page)
+
           def scan_slots():
             return page.evaluate(
                 """() => {
@@ -1861,6 +1867,36 @@ def run_multi_preview_batch(
               wait_for_ad_creative_loaded(
                   page, matched_slot["domId"], max_wait_ms=10000
               )
+
+              if is_top_view_slot:
+                # Re-fit ATF / MREC_1 right before capture in case an expando
+                # or late creative changed the page layout during the wait.
+                page.evaluate(
+                    """({ targetDomId, margin }) => {
+                        const el = document.getElementById(targetDomId);
+                        if (!el) return;
+                        const rect = el.getBoundingClientRect();
+                        const vh = window.innerHeight || document.documentElement.clientHeight || 634;
+                        let delta = 0;
+                        if (rect.bottom > vh - margin) {
+                            delta = rect.bottom - (vh - margin);
+                        } else if (rect.top < margin) {
+                            delta = rect.top - margin;
+                        }
+                        if (Math.abs(delta) > 1) {
+                            window.scrollBy(0, delta);
+                        }
+                    }""",
+                    {"targetDomId": matched_slot["domId"], "margin": 14},
+                )
+                page.wait_for_timeout(600)
+
+              try:
+                page.keyboard.press("Escape")
+                page.mouse.move(2, 2)
+                page.wait_for_timeout(400)
+              except Exception:
+                pass
 
               ts_human = datetime.now().strftime("%d-%b-%Y %I:%M:%S %p IST")
               filename_site = item.get("site") or website_tag
