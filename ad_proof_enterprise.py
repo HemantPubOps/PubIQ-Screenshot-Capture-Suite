@@ -1491,6 +1491,242 @@ def dismiss_popups(page):
       pass
 
 
+def close_billboard_expando(page):
+  """Click the creative's 'Close X' button to collapse an expanded top
+  leaderboard (e.g. ET Axis Mutual Fund expando) back to the normal
+  728x90 LB. Without this the expanded creative pushes MREC_1 down."""
+  closed = 0
+  for fr in list(page.frames):
+    try:
+      clicked = fr.evaluate(
+          """() => {
+              const container = document.querySelector(
+                  '#BillBoard_Container, [id*="BillBoard_Container"]'
+              );
+              const cRect = container ? container.getBoundingClientRect() : null;
+              const isExpanded = !!(
+                  cRect && cRect.height > 100 && cRect.width > 300
+              );
+              const sel = "#BillBoard_close, [onclick*='BillBoardAdClose'], [id*='BillBoard_close']";
+              for (const el of document.querySelectorAll(sel)) {
+                  if (isExpanded) {
+                      el.click();
+                      return true;
+                  }
+                  const r = el.getBoundingClientRect();
+                  const st = getComputedStyle(el);
+                  if (
+                      r.width > 0 && r.height > 0 &&
+                      st.display !== 'none' && st.visibility !== 'hidden'
+                  ) {
+                      el.click();
+                      return true;
+                  }
+              }
+              if (isExpanded) {
+                  try {
+                      if (typeof BillBoardAdClose === 'function') {
+                          BillBoardAdClose();
+                          return true;
+                      }
+                      if (typeof BillBoardAdCollapse === 'function') {
+                          BillBoardAdCollapse();
+                          return true;
+                      }
+                  } catch (e) {}
+              }
+              return false;
+          }"""
+      )
+      if clicked:
+        closed += 1
+        page.wait_for_timeout(700)
+    except Exception:
+      pass
+  return closed
+
+
+def close_floating_popups(page, target_dom_id=None):
+  """Close product/website popups (e.g. ET survey widget) that overlap the
+  ad slot. Clicks the popup's own close button first; if none is found
+  hides the popup container so it cannot cover the creative."""
+  try:
+    res = page.evaluate(
+        """({ targetDomId }) => {
+            const target = targetDomId
+                ? document.getElementById(targetDomId)
+                : null;
+            const vw = window.innerWidth || 1366;
+            const vh = window.innerHeight || 634;
+            const isVisible = (el) => {
+                const r = el.getBoundingClientRect();
+                const st = getComputedStyle(el);
+                return (
+                    r.width > 0 && r.height > 0 &&
+                    r.right > 0 && r.bottom > 0 &&
+                    r.left < vw && r.top < vh &&
+                    st.display !== 'none' &&
+                    st.visibility !== 'hidden' &&
+                    parseFloat(st.opacity || '1') > 0.05
+                );
+            };
+            const popupRe = /survey|popup|modal|overlay|notification|newsletter|workshop|promo|consent|subscribe|sv__/i;
+            const skipRe = /header|navbar|nav-|masthead|skinning|sidebar|footer/i;
+            const containers = [];
+            for (const el of document.querySelectorAll('body *')) {
+                if (el.tagName === 'SCRIPT' || el.tagName === 'STYLE') continue;
+                if (target && (el === target || el.contains(target))) continue;
+                const cls = (typeof el.className === 'string' ? el.className : '');
+                const key = (el.id || '') + ' ' + cls;
+                if (!popupRe.test(key) || skipRe.test(key)) continue;
+                const st = getComputedStyle(el);
+                if (st.position !== 'fixed' && st.position !== 'sticky') continue;
+                const r = el.getBoundingClientRect();
+                if (r.width < 120 || r.height < 60 || r.width > 900 || r.height > 620) continue;
+                if (!isVisible(el)) continue;
+                if (containers.some(c => c.contains(el) || el.contains(c))) continue;
+                containers.push(el);
+            }
+            let acted = 0;
+            for (const box of containers) {
+                let clicked = false;
+                const closeCands = Array.from(box.querySelectorAll(
+                    'button, a, span, div, i, svg, p'
+                )).filter(el => {
+                    const r = el.getBoundingClientRect();
+                    if (r.width <= 0 || r.height <= 0 || r.width > 90 || r.height > 90) return false;
+                    const cls = (typeof el.className === 'string' ? el.className : (el.className && el.className.baseVal) || '');
+                    const attr = ((el.id || '') + ' ' + cls + ' ' +
+                        (el.getAttribute('aria-label') || '') + ' ' +
+                        (el.getAttribute('title') || '') + ' ' +
+                        (el.getAttribute('data-testid') || '')).toLowerCase();
+                    const txt = (el.innerText || '').trim();
+                    if (/close|dismiss|cross/.test(attr)) return true;
+                    if (/^(x|\\u00d7|\\u2715|\\u2716|\\u2573)$/i.test(txt)) return true;
+                    return false;
+                });
+                closeCands.sort((a, b) => {
+                    const ra = a.getBoundingClientRect();
+                    const rb = b.getBoundingClientRect();
+                    return (ra.width * ra.height) - (rb.width * rb.height);
+                });
+                if (closeCands.length) {
+                    try {
+                        closeCands[0].click();
+                        clicked = true;
+                    } catch (e) {}
+                }
+                if (!clicked || isVisible(box)) {
+                    try {
+                        box.style.setProperty('display', 'none', 'important');
+                        box.style.setProperty('visibility', 'hidden', 'important');
+                        box.style.setProperty('opacity', '0', 'important');
+                        box.style.setProperty('pointer-events', 'none', 'important');
+                    } catch (e) {}
+                }
+                acted += 1;
+            }
+            return acted;
+        }""",
+        {"targetDomId": target_dom_id},
+    )
+    return int(res or 0)
+  except Exception:
+    return 0
+
+
+def close_minitv_player(page):
+  """Close the sticky mini-TV video player shown on TOI / NBT pages."""
+  closed = 0
+  close_selectors = [
+      "#minitv_close_btn",
+      "#outer_minitv_container .minitv_close button",
+      "#outer_minitv_container .minitv_close",
+      "#outer_minitv_container .close_icon",
+      ".mini-tv-sticky .close_icon",
+      ".minitv_close",
+  ]
+  for sel in close_selectors:
+    try:
+      loc = page.locator(sel)
+      if loc.count() > 0 and loc.first.is_visible(timeout=300):
+        try:
+          loc.first.click(timeout=1200)
+        except Exception:
+          page.evaluate(
+              "(s) => { const el = document.querySelector(s); if (el) el.click(); }",
+              sel,
+          )
+        closed += 1
+        page.wait_for_timeout(600)
+        break
+    except Exception:
+      pass
+
+  still_visible_js = """() => {
+      const el = document.querySelector('#outer_minitv_container, .mini-tv-sticky');
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      return (
+          r.width > 0 && r.height > 0 &&
+          st.display !== 'none' && st.visibility !== 'hidden'
+      );
+  }"""
+  try:
+    if page.evaluate(still_visible_js):
+      page.evaluate(
+          """() => {
+              try {
+                  if (
+                      window.LangPlayer &&
+                      typeof window.LangPlayer.destroyMinitv === 'function'
+                  ) {
+                      window.LangPlayer.destroyMinitv();
+                      return;
+                  }
+              } catch (e) {}
+              const btn = document.querySelector(
+                  "#minitv_close_btn, .minitv_close .close_icon, .minitv_close, #outer_minitv_container .close_icon"
+              );
+              if (btn) btn.click();
+          }"""
+      )
+      page.wait_for_timeout(500)
+      if page.evaluate(still_visible_js):
+        page.evaluate(
+            """() => {
+                const el = document.querySelector('#outer_minitv_container, .mini-tv-sticky');
+                if (el) el.remove();
+            }"""
+        )
+        closed += 1
+        page.wait_for_timeout(300)
+  except Exception:
+    pass
+  return closed
+
+
+def close_blocking_ad_overlays(page, target_dom_id=None):
+  """Dismiss expandos/billboards, mini-TV and site popups before capture."""
+  closed = 0
+  try:
+    closed += close_billboard_expando(page)
+  except Exception:
+    pass
+  try:
+    closed += close_minitv_player(page)
+  except Exception:
+    pass
+  try:
+    closed += close_floating_popups(page, target_dom_id=target_dom_id)
+  except Exception:
+    pass
+  if closed:
+    page.wait_for_timeout(700)
+  return closed
+
+
 def bypass_et_interstitial(page, status_box=None, dev="Web"):
   for _ in range(5):
     curr_url = page.url.lower()
@@ -1737,6 +1973,9 @@ def run_multi_preview_batch(
           # settles before locating the target slot and taking the screenshot.
           page.wait_for_timeout(20000)
           dismiss_popups(page)
+          close_blocking_ad_overlays(page)
+          dismiss_popups(page)
+          page.wait_for_timeout(700)
 
           def scan_slots():
             return page.evaluate(
@@ -1944,6 +2183,15 @@ def run_multi_preview_batch(
                   page, matched_slot["domId"], max_wait_ms=10000
               )
 
+              # Re-check overlays right before capture (expando / mini-TV /
+              # coachmark can appear/re-open late), then re-fit the target.
+              try:
+                dismiss_popups(page)
+                close_blocking_ad_overlays(page, target_dom_id=matched_slot["domId"])
+                page.wait_for_timeout(500)
+              except Exception:
+                pass
+
               if is_top_view_slot:
                 # Re-fit ATF / MREC_1 right before capture in case an expando
                 # or late creative changed the page layout during the wait.
@@ -1971,6 +2219,40 @@ def run_multi_preview_batch(
                 page.keyboard.press("Escape")
                 page.mouse.move(2, 2)
                 page.wait_for_timeout(400)
+              except Exception:
+                pass
+
+              # Final late-overlay pass immediately before the screenshot:
+              # expandos/popups can re-open after the wait or scroll above.
+              try:
+                late_closed = close_blocking_ad_overlays(
+                    page, target_dom_id=matched_slot["domId"]
+                )
+                if late_closed:
+                  page.wait_for_timeout(300)
+                  if is_top_view_slot:
+                    page.evaluate(
+                        """({ targetDomId, margin }) => {
+                            const el = document.getElementById(targetDomId);
+                            if (!el) return;
+                            const rect = el.getBoundingClientRect();
+                            const vh = window.innerHeight || document.documentElement.clientHeight || 634;
+                            let delta = 0;
+                            if (rect.bottom > vh - margin) {
+                                delta = rect.bottom - (vh - margin);
+                            } else if (rect.top < margin) {
+                                delta = rect.top - margin;
+                            }
+                            if (Math.abs(delta) > 1) {
+                                window.scrollBy(0, delta);
+                            }
+                        }""",
+                        {"targetDomId": matched_slot["domId"], "margin": 14},
+                    )
+                    page.wait_for_timeout(300)
+                page.keyboard.press("Escape")
+                page.mouse.move(2, 2)
+                page.wait_for_timeout(150)
               except Exception:
                 pass
 
